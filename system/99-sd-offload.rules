@@ -1,0 +1,4 @@
+# A FAT or exFAT partition on a USB device: start the offload. It ignores anything without a DCIM folder.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", ENV{ID_BUS}=="usb", ENV{ID_FS_TYPE}=="vfat|exfat", TAG+="systemd", ENV{SYSTEMD_WANTS}+="sd-offload@%k.service"
+# The Raspberry Pi Pico status light (MicroPython USB serial)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0005", SYMLINK+="offload-led", GROUP="dialout", MODE="0660", ENV{ID_MM_DEVICE_IGNORE}="1"

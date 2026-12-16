@@ -1,0 +1,14 @@
+[Unit]
+Description=Copy photos from camera card %I
+After=mnt-photos.mount
+
+[Service]
+Type=oneshot
+User=dlavoie
+SupplementaryGroups=dialout
+# "+" lines run as root: only the read-only mount and unmount need it
+ExecStartPre=+/usr/bin/mkdir -p /run/sd-offload/%I
+ExecStartPre=+/usr/bin/mount -o ro,nosuid,nodev,noexec,uid=dlavoie /dev/%I /run/sd-offload/%I
+ExecStart=/usr/bin/python3 /home/dlavoie/Documents/sd-card-offload/offload.py /run/sd-offload/%I --require-mount /mnt/photos
+ExecStopPost=-+/usr/bin/umount /run/sd-offload/%I
+TimeoutStartSec=2h
