@@ -157,6 +157,10 @@ class Immich(unittest.TestCase):
     def test_waits_for_the_card_thumbnail(self):
         self.assertEqual(self.run_clean_up([self.upload("same", isFavorite=True)], thumbhash=None), [])
 
+    def test_editor_down_is_not_an_error(self):
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("refused")):
+            immich.tell_studio()
+
     def test_groups_raw_under_its_jpg_once(self):
         def asset(name):
             return {"id": name, "originalPath": "/mnt/fuji/" + name, "isTrashed": False}

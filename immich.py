@@ -16,6 +16,7 @@ LIBRARY = "2c0b98f5-5b82-4426-bfa0-32d770366f0a"              # "Fuji X70"
 KEY_FILE = Path.home() / ".config/sd-offload/immich-key"
 DEST, INSIDE = Path("/mnt/photos/fuji"), "/mnt/fuji/"         # the same folder, here and inside Immich
 CAMERA = "X70"
+STUDIO = "http://100.107.153.41:8095/api/refresh"            # Fuji Studio, the photo editor
 log = logging.getLogger("offload")
 
 
@@ -95,6 +96,15 @@ def stack_raws(dry_run=False):
         api("POST", "/stacks", {"assetIds": [s["jpg"], s["raw"]]})        # the first one is the one shown
 
 
+def tell_studio():
+    """Have the editor import the new photos. Optional, like everything after the copy."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(STUDIO, method="POST"), timeout=15):
+            log.info("Fuji Studio is importing")
+    except (OSError, ValueError) as e:
+        log.warning("Fuji Studio not told about new photos: %s", e)
+
+
 def after_copy():
     """Optional: a problem here never fails the copy."""
     try:
@@ -115,6 +125,7 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         if args.scan:
+            tell_studio()
             after_copy()
         else:
             clean_up(args.dry_run)
