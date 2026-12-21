@@ -157,6 +157,24 @@ class Immich(unittest.TestCase):
     def test_waits_for_the_card_thumbnail(self):
         self.assertEqual(self.run_clean_up([self.upload("same", isFavorite=True)], thumbhash=None), [])
 
+    def test_groups_raw_under_its_jpg_once(self):
+        def asset(name):
+            return {"id": name, "originalPath": "/mnt/fuji/" + name, "isTrashed": False}
+        library = [asset(n) for n in ("d/1.RAF", "d/1.JPG", "d/2.JPG", "e/2.RAF", "d/3.JPG", "d/3.RAF")]
+        made = []
+
+        def api(method, path, body=None):
+            if (method, path) == ("GET", "/stacks"):
+                return [{"primaryAssetId": "d/3.JPG", "assets": [{"id": "d/3.JPG"}, {"id": "d/3.RAF"}]}]
+            if path == "/search/metadata":
+                return {"assets": {"items": library, "nextPage": None}}
+            made.append(body["assetIds"])
+        with mock.patch.object(immich, "api", api):
+            immich.stack_raws(dry_run=True)
+            self.assertEqual(made, [])
+            immich.stack_raws()
+        self.assertEqual(made, [["d/1.JPG", "d/1.RAF"]])
+
     def test_failed_heart_copy_trashes_nothing(self):
         with mock.patch.object(immich, "matches", return_value=[(self.upload("same"), {"id": "card", "thumbhash": "abc"})]), \
              mock.patch.object(immich, "api", side_effect=OSError("down")) as api:

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""After a copy: have Immich scan the photo folder, then trash phone copies of the same photos.
+"""After a copy: have Immich scan the photo folder, trash phone copies of the same photos, and
+group each RAW under its JPG.
 
     immich.py [--dry-run | --scan]
 
 Only a phone upload that is exactly the same file (SHA-1) as a card photo is touched. Its heart
 and albums go to the card photo first, once that has a thumbnail, then it goes to Immich's trash, never straight to deletion.
-Needs an Immich API key with library.update, asset.read, asset.copy and asset.delete.
+Needs an Immich API key with library.update, asset.read, asset.copy, asset.delete, stack.read and stack.create.
 """
 import argparse, base64, hashlib, json, logging, sys, time, urllib.error, urllib.request
 from pathlib import Path
@@ -80,6 +81,20 @@ def clean_up(dry_run=False):
     log.info("%d phone copies moved to Immich's trash", len(pairs))
 
 
+def stack_raws(dry_run=False):
+    """Group each RAW under the JPG of the same shot, so the timeline shows one photo."""
+    stacked = {i for s in api("GET", "/stacks") for i in [s["primaryAssetId"], *(a["id"] for a in s["assets"])]}
+    shots = {}
+    for path, asset in card_assets().items():
+        kind = {".raf": "raw", ".jpg": "jpg", ".jpeg": "jpg"}.get(path.suffix.lower())
+        if kind and asset["id"] not in stacked:               # leave existing stacks as they are
+            shots.setdefault(path.with_suffix(""), {})[kind] = asset["id"]
+    pairs = [s for s in shots.values() if len(s) == 2]
+    log.info("%d RAWs to group under their JPG", len(pairs))
+    for s in [] if dry_run else pairs:
+        api("POST", "/stacks", {"assetIds": [s["jpg"], s["raw"]]})        # the first one is the one shown
+
+
 def after_copy():
     """Optional: a problem here never fails the copy."""
     try:
@@ -87,17 +102,22 @@ def after_copy():
         log.info("Immich scan started")
         wait_for_scan()
         clean_up()
+        stack_raws()
     except Exception as e:
         log.warning("Immich step stopped: %s (the photos are safe; Immich also scans at midnight)", e)
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--dry-run", action="store_true", help="only count the phone copies")
+    ap.add_argument("--dry-run", action="store_true", help="only count, change nothing")
     ap.add_argument("--scan", action="store_true", help="have Immich scan first, and never fail")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
-        after_copy() if args.scan else clean_up(args.dry_run)
+        if args.scan:
+            after_copy()
+        else:
+            clean_up(args.dry_run)
+            stack_raws(args.dry_run)
     except OSError as e:
         sys.exit(str(e))
