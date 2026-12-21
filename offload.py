@@ -7,7 +7,7 @@ SOURCE is a mounted card (or any folder with DCIM inside). The card is only ever
 Files land in DEST/YYYY/YYYY-MM-DD/. Each copy is read back from disk and compared by
 SHA-256 before it gets its real name, so a half-finished file is never left behind.
 """
-import argparse, fcntl, hashlib, logging, os, shutil, struct, sys, tempfile
+import argparse, fcntl, hashlib, logging, os, shutil, struct, sys, tempfile, urllib.request
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +16,9 @@ EXTENSIONS = {".jpg", ".jpeg", ".raf", ".mov", ".mp4", ".avi"}
 CHUNK = 4 * 1024 * 1024
 SPARE = 5 * 1024**3                      # always leave this much free on the photo drive
 LED = os.environ.get("OFFLOAD_LED", "/dev/offload-led")
+DEST = Path("/mnt/photos/fuji")
+SCAN_URL = "http://localhost:2283/api/libraries/2c0b98f5-5b82-4426-bfa0-32d770366f0a/scan"   # the "Fuji X70" library
+KEY_FILE = Path.home() / ".config/sd-offload/immich-key"      # an Immich API key with library.update
 log = logging.getLogger("offload")
 
 
@@ -33,6 +36,18 @@ def led(state):
         log.warning("status light: %s", e)
     finally:
         os.close(fd)
+
+
+# ---------- Immich ----------
+def immich_scan():
+    """Ask Immich to look for new files now. Optional: a problem here never fails the copy."""
+    try:
+        key = KEY_FILE.read_text().strip()
+        req = urllib.request.Request(SCAN_URL, method="POST", headers={"x-api-key": key})
+        with urllib.request.urlopen(req, timeout=15):
+            log.info("Immich scan started")
+    except (OSError, ValueError) as e:
+        log.warning("Immich scan not started (it also scans at midnight): %s", e)
 
 
 # ---------- date taken ----------
@@ -198,7 +213,7 @@ def offload(source, dest):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("source", type=Path)
-    ap.add_argument("--dest", type=Path, default=Path("/mnt/photos/fuji"))
+    ap.add_argument("--dest", type=Path, default=DEST)
     ap.add_argument("--require-mount", type=Path, help="refuse to run unless this is a mounted drive")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -209,7 +224,10 @@ def main(argv=None):
             raise SystemExit(f"{args.dest} doesn't exist")
         with open(args.dest / ".offload.lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)              # two cards at once take turns
-            return offload(args.source, args.dest)
+            result = offload(args.source, args.dest)
+        if args.dest == DEST:                             # Immich only knows about the real folder
+            immich_scan()
+        return result
     except SystemExit as e:
         log.error("%s", e)
         led("ERROR")

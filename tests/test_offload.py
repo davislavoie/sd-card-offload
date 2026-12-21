@@ -96,5 +96,27 @@ class Offload(unittest.TestCase):
         self.run_it(); self.assertEqual(before, [(p, p.stat().st_mtime_ns) for p in self.card.rglob("*")])
 
 
+class ImmichScan(unittest.TestCase):
+    def scan(self, urlopen):
+        with tempfile.TemporaryDirectory() as d:
+            key = Path(d) / "key"
+            key.write_text("secret\n")
+            with mock.patch.object(offload, "KEY_FILE", key), mock.patch("urllib.request.urlopen", urlopen):
+                offload.immich_scan()
+
+    def test_sends_the_key(self):
+        urlopen = mock.MagicMock()
+        self.scan(urlopen)
+        req = urlopen.call_args[0][0]
+        self.assertEqual((req.get_method(), req.get_header("X-api-key")), ("POST", "secret"))
+
+    def test_immich_down_is_not_an_error(self):
+        self.scan(mock.Mock(side_effect=OSError("refused")))
+
+    def test_no_key_is_not_an_error(self):
+        with mock.patch.object(offload, "KEY_FILE", Path("/nonexistent")):
+            offload.immich_scan()
+
+
 if __name__ == "__main__":
     unittest.main()
