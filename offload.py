@@ -175,7 +175,7 @@ def offload(source, dest):
         led("IDLE")
         return 0
     led("COPYING")
-    notify.send("SD card copying", f"{sum(map(len, shots.values()))} files on the card. Leave it in.")
+    notify.send("SD card copying", f"{sum(map(len, shots.values()))} files on the card. Transfer in progress.")
     copied = skipped = size = 0
     errors = []
     for files in shots.values():
