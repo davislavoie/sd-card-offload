@@ -4,6 +4,7 @@ Put the Fujifilm X70's SD card in the NUC's reader. Photos are copied to the pho
 
 - `offload.py`: copies JPG, RAF and video from `DCIM` to `/mnt/photos/fuji/YYYY/YYYY-MM-DD/`. Every copy is read back and compared before it gets its real name. Photos already copied are skipped. **The card is mounted read-only and never erased**: format it in the camera once the light is green.
 - `system/`: starts the copy when a card goes in (udev + systemd).
+- `notify.py`: phone notifications (copying, done, failed) through the ntfy app. Put a long random topic name in `~/.config/sd-offload/ntfy-topic` and subscribe to it in the app. `python3 notify.py` sends a test.
 - `pico/`: status light on a Raspberry Pi Pico. Yellow = copying, green = done, red = error, off = idle. Optional, and not tested on hardware yet.
 
 Immich reads the folder as a read-only external library. After each copy, `immich.py` asks it to scan, then moves phone uploads that are exactly the same file as a card photo to Immich's trash, passing on their heart and albums first. A phone copy stays until the card photo has a thumbnail; any still waiting after 5 minutes are handled at the next card, or by running `python3 immich.py`. Smaller or edited phone copies are left alone. It needs an Immich API key with `library.update`, `asset.read`, `asset.copy` and `asset.delete` in `~/.config/sd-offload/immich-key`; without one, the copy still works and new photos appear after the midnight scan. `python3 immich.py --dry-run` only counts.

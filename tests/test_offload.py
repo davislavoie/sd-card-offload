@@ -4,6 +4,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import immich
+import notify
 import offload
 
 
@@ -28,6 +29,8 @@ class Offload(unittest.TestCase):
         self.dcim.mkdir(parents=True); self.dest.mkdir()
         self.states = []
         p = mock.patch.object(offload, "led", self.states.append); p.start(); self.addCleanup(p.stop)
+        self.sent = []
+        p = mock.patch.object(notify, "send", lambda title, *a: self.sent.append(title)); p.start(); self.addCleanup(p.stop)
         offload.logging.disable(offload.logging.CRITICAL)
 
     def put(self, name, data, mtime=1_700_000_000):
@@ -45,6 +48,13 @@ class Offload(unittest.TestCase):
         self.assertEqual(self.files(), ["2026/2026-12-15/DSCF0001.JPG", "2026/2026-12-15/DSCF0001.RAF"])
         self.assertEqual((self.dest / self.files()[1]).read_bytes(), raf())
         self.assertEqual(self.states, ["COPYING", "DONE"])
+        self.assertEqual(self.sent, ["SD card copying", "SD card done"])
+
+    def test_failed_copy_is_reported(self):
+        self.put("DSCF0001.JPG", jpeg())
+        with mock.patch.object(offload, "copy_verified", side_effect=OSError("read error")):
+            self.assertEqual(self.run_it(), 1)
+        self.assertEqual(self.sent, ["SD card copying", "SD card failed"])
 
     def test_raf_alone_uses_its_own_exif(self):
         self.put("DSCF0002.RAF", raf(date="2025:01:02 03:04:05")); self.run_it()
@@ -95,6 +105,21 @@ class Offload(unittest.TestCase):
     def test_card_is_untouched(self):
         self.put("DSCF0001.JPG", jpeg()); before = [(p, p.stat().st_mtime_ns) for p in self.card.rglob("*")]
         self.run_it(); self.assertEqual(before, [(p, p.stat().st_mtime_ns) for p in self.card.rglob("*")])
+
+
+class Notify(unittest.TestCase):
+    def test_service_failures_are_reported_once(self):
+        for env, expected in [({"SERVICE_RESULT": "success", "EXIT_STATUS": "0"}, 0),
+                              ({"SERVICE_RESULT": "exit-code", "EXIT_STATUS": "1"}, 0),     # offload.py told you
+                              ({"SERVICE_RESULT": "exit-code"}, 1),                         # the mount failed
+                              ({"SERVICE_RESULT": "timeout", "EXIT_STATUS": "TERM"}, 1)]:
+            with mock.patch.object(notify, "send") as send:
+                notify.service_ended(env)
+            self.assertEqual(send.call_count, expected, env)
+
+    def test_no_topic_is_not_an_error(self):
+        with mock.patch.object(notify, "TOPIC_FILE", Path("/nonexistent")):
+            self.assertFalse(notify.send("a", "b"))
 
 
 class Immich(unittest.TestCase):

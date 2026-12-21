@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """After a copy: have Immich scan the photo folder, then trash phone copies of the same photos.
 
-    immich.py [--dry-run]
+    immich.py [--dry-run | --scan]
 
 Only a phone upload that is exactly the same file (SHA-1) as a card photo is touched. Its heart
 and albums go to the card photo first, once that has a thumbnail, then it goes to Immich's trash, never straight to deletion.
@@ -94,9 +94,10 @@ def after_copy():
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dry-run", action="store_true", help="only count the phone copies")
+    ap.add_argument("--scan", action="store_true", help="have Immich scan first, and never fail")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
-        clean_up(args.dry_run)
+        after_copy() if args.scan else clean_up(args.dry_run)
     except OSError as e:
         sys.exit(str(e))

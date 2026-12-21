@@ -1,6 +1,7 @@
 [Unit]
 Description=Copy photos from camera card %I
-After=mnt-photos.mount
+After=mnt-photos.mount network-online.target
+OnSuccess=sd-offload-immich.service
 
 [Service]
 Type=oneshot
@@ -11,4 +12,5 @@ ExecStartPre=+/usr/bin/mkdir -p /run/sd-offload/%I
 ExecStartPre=+/usr/bin/mount -o ro,nosuid,nodev,noexec,uid=dlavoie /dev/%I /run/sd-offload/%I
 ExecStart=/usr/bin/python3 /home/dlavoie/Documents/sd-card-offload/offload.py /run/sd-offload/%I --require-mount /mnt/photos
 ExecStopPost=-+/usr/bin/umount /run/sd-offload/%I
+ExecStopPost=-/usr/bin/python3 /home/dlavoie/Documents/sd-card-offload/notify.py --service-ended
 TimeoutStartSec=2h

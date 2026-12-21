@@ -12,7 +12,7 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
-import immich
+import notify
 
 EXTENSIONS = {".jpg", ".jpeg", ".raf", ".mov", ".mp4", ".avi"}
 CHUNK = 4 * 1024 * 1024
@@ -175,6 +175,7 @@ def offload(source, dest):
         led("IDLE")
         return 0
     led("COPYING")
+    notify.send("SD card copying", f"{sum(map(len, shots.values()))} files on the card. Leave it in.")
     copied = skipped = size = 0
     errors = []
     for files in shots.values():
@@ -195,6 +196,11 @@ def offload(source, dest):
                 raise SystemExit("The card was removed before the copy finished") from e
     log.info("%d copied (%.1f GB), %d already there, %d failed", copied, size / 1e9, skipped, len(errors))
     led("ERROR" if errors else "DONE")
+    counts = f"{copied} copied, {skipped} already there"
+    if errors:
+        notify.send("SD card failed", f"{len(errors)} photos failed, {counts}. Take the card out and put it back in.", True)
+    else:
+        notify.send("SD card done", f"{counts}. Safe to take the card out.")
     return 1 if errors else 0
 
 
@@ -212,17 +218,16 @@ def main(argv=None):
             raise SystemExit(f"{args.dest} doesn't exist")
         with open(args.dest / ".offload.lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)              # two cards at once take turns
-            result = offload(args.source, args.dest)
-        if args.dest == DEST:                             # Immich only knows about the real folder
-            immich.after_copy()
-        return result
+            return offload(args.source, args.dest)
     except SystemExit as e:
         log.error("%s", e)
         led("ERROR")
+        notify.send("SD card failed", str(e), True)
         return 1
     except Exception:
         log.exception("offload failed")
         led("ERROR")
+        notify.send("SD card failed", "Something unexpected went wrong. Details are in the log.", True)
         return 1
 
 
