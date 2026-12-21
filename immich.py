@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""After a copy: have Immich scan the photo folder, then trash phone copies of the same photos.
+
+    immich.py [--dry-run]
+
+Only a phone upload that is exactly the same file (SHA-1) as a card photo is touched. Its heart
+and albums go to the card photo first, then it goes to Immich's trash, never straight to deletion.
+Needs an Immich API key with library.update, asset.read, asset.copy and asset.delete.
+"""
+import argparse, base64, hashlib, json, logging, sys, time, urllib.error, urllib.request
+from pathlib import Path
+
+URL = "http://localhost:2283/api"
+LIBRARY = "2c0b98f5-5b82-4426-bfa0-32d770366f0a"              # "Fuji X70"
+KEY_FILE = Path.home() / ".config/sd-offload/immich-key"
+DEST, INSIDE = Path("/mnt/photos/fuji"), "/mnt/fuji/"         # the same folder, here and inside Immich
+CAMERA = "X70"
+log = logging.getLogger("offload")
+
+
+def api(method, path, body=None):
+    req = urllib.request.Request(URL + path, method=method, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"x-api-key": KEY_FILE.read_text().strip(), "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read()
+    except urllib.error.HTTPError as e:
+        raise OSError(f"Immich refused {method} {path}: {e.code} {e.read().decode(errors='replace')[:200]}") from e
+    return json.loads(data) if data else None
+
+
+def search(**filters):
+    page = 1
+    while page:
+        found = api("POST", "/search/metadata", {**filters, "size": 1000, "page": int(page)})["assets"]
+        yield from found["items"]
+        page = found["nextPage"]
+
+
+def card_assets():
+    """Photos Immich knows in the card folder: {file on disk: asset}"""
+    return {DEST / a["originalPath"].removeprefix(INSIDE): a for a in search(libraryId=LIBRARY)
+            if a["originalPath"].startswith(INSIDE) and not a["isTrashed"]}
+
+
+def wait_for_scan(limit=300):
+    """Wait until Immich lists every JPG in the folder. Whatever it misses is handled next time."""
+    wanted = {p for p in DEST.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg") and not p.name.startswith(".")}
+    end = time.monotonic() + limit
+    while wanted - card_assets().keys() and time.monotonic() < end:
+        time.sleep(5)
+
+
+def matches():
+    """(phone asset, card asset) pairs that are the same file."""
+    phone = [a for a in search(model=CAMERA, withExif=True) if not a.get("libraryId") and not a["isTrashed"]]
+    sizes = {a["exifInfo"]["fileSizeInByte"] for a in phone}
+    card = {}
+    for path, asset in card_assets().items():
+        if path.is_file() and path.stat().st_size in sizes:   # only read files that could match
+            card[base64.b64encode(hashlib.sha1(path.read_bytes()).digest()).decode()] = asset
+    return [(a, card[a["checksum"]]) for a in phone if a["checksum"] in card]
+
+
+def clean_up(dry_run=False):
+    pairs = matches()
+    hearts = sum(p["isFavorite"] for p, _ in pairs)
+    log.info("%d phone copies are the same file as a card photo, %d with a heart", len(pairs), hearts)
+    if dry_run or not pairs:
+        return
+    for phone, card in pairs:
+        # favorite only when set: copying "no heart" would remove one from the card photo
+        api("PUT", "/assets/copy", {"sourceId": phone["id"], "targetId": card["id"], "favorite": phone["isFavorite"],
+                                    "albums": True, "sharedLinks": True, "stack": False, "sidecar": False})
+    api("DELETE", "/assets", {"ids": [p["id"] for p, _ in pairs], "force": False})
+    log.info("%d phone copies moved to Immich's trash", len(pairs))
+
+
+def after_copy():
+    """Optional: a problem here never fails the copy."""
+    try:
+        api("POST", f"/libraries/{LIBRARY}/scan")
+        log.info("Immich scan started")
+        wait_for_scan()
+        clean_up()
+    except Exception as e:
+        log.warning("Immich step stopped: %s (the photos are safe; Immich also scans at midnight)", e)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--dry-run", action="store_true", help="only count the phone copies")
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    try:
+        clean_up(args.dry_run)
+    except OSError as e:
+        sys.exit(str(e))

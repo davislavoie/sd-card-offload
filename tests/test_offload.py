@@ -1,8 +1,9 @@
-import os, struct, sys, tempfile, unittest
+import base64, hashlib, os, struct, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+import immich
 import offload
 
 
@@ -96,26 +97,47 @@ class Offload(unittest.TestCase):
         self.run_it(); self.assertEqual(before, [(p, p.stat().st_mtime_ns) for p in self.card.rglob("*")])
 
 
-class ImmichScan(unittest.TestCase):
-    def scan(self, urlopen):
+class Immich(unittest.TestCase):
+    """A fake Immich with one card photo and some phone uploads."""
+    def run_clean_up(self, phone, **kw):
         with tempfile.TemporaryDirectory() as d:
-            key = Path(d) / "key"
-            key.write_text("secret\n")
-            with mock.patch.object(offload, "KEY_FILE", key), mock.patch("urllib.request.urlopen", urlopen):
-                offload.immich_scan()
+            (Path(d) / "a.JPG").write_bytes(b"photo")
+            card = {"id": "card", "originalPath": "/mnt/fuji/a.JPG", "isTrashed": False}
+            calls = []
 
-    def test_sends_the_key(self):
-        urlopen = mock.MagicMock()
-        self.scan(urlopen)
-        req = urlopen.call_args[0][0]
-        self.assertEqual((req.get_method(), req.get_header("X-api-key")), ("POST", "secret"))
+            def api(method, path, body=None):
+                if path == "/search/metadata":
+                    items = [card] if "libraryId" in body else phone
+                    return {"assets": {"items": items, "nextPage": None}}
+                calls.append((method, path, body))
+            with mock.patch.object(immich, "DEST", Path(d)), mock.patch.object(immich, "api", api):
+                immich.clean_up(**kw)
+        return calls
 
-    def test_immich_down_is_not_an_error(self):
-        self.scan(mock.Mock(side_effect=OSError("refused")))
+    def upload(self, id, data=b"photo", **kw):
+        return {"id": id, "checksum": base64.b64encode(hashlib.sha1(data).digest()).decode(), "libraryId": None,
+                "isTrashed": False, "isFavorite": False, "exifInfo": {"fileSizeInByte": len(data)}, **kw}
 
-    def test_no_key_is_not_an_error(self):
-        with mock.patch.object(offload, "KEY_FILE", Path("/nonexistent")):
-            offload.immich_scan()
+    def test_copies_heart_then_trashes_only_the_same_file(self):
+        calls = self.run_clean_up([self.upload("same", isFavorite=True), self.upload("edited", b"phot0"),
+                                   self.upload("small", b"x")])
+        self.assertEqual([c[:2] for c in calls], [("PUT", "/assets/copy"), ("DELETE", "/assets")])
+        self.assertEqual((calls[0][2]["sourceId"], calls[0][2]["targetId"], calls[0][2]["favorite"]), ("same", "card", True))
+        self.assertEqual(calls[1][2], {"ids": ["same"], "force": False})
+
+    def test_never_trashes_the_card_photo_or_acts_in_a_dry_run(self):
+        self.assertEqual(self.run_clean_up([self.upload("card", libraryId="lib")]), [])
+        self.assertEqual(self.run_clean_up([self.upload("same")], dry_run=True), [])
+
+    def test_failed_heart_copy_trashes_nothing(self):
+        with mock.patch.object(immich, "matches", return_value=[(self.upload("same"), {"id": "card"})]), \
+             mock.patch.object(immich, "api", side_effect=OSError("down")) as api:
+            self.assertRaises(OSError, immich.clean_up)
+        self.assertEqual(api.call_count, 1)
+
+    def test_immich_problem_never_fails_the_copy(self):
+        with mock.patch.object(immich, "api", side_effect=OSError("down")):
+            immich.after_copy()
 
 
 if __name__ == "__main__":
