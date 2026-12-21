@@ -4,7 +4,7 @@
     immich.py [--dry-run]
 
 Only a phone upload that is exactly the same file (SHA-1) as a card photo is touched. Its heart
-and albums go to the card photo first, then it goes to Immich's trash, never straight to deletion.
+and albums go to the card photo first, once that has a thumbnail, then it goes to Immich's trash, never straight to deletion.
 Needs an Immich API key with library.update, asset.read, asset.copy and asset.delete.
 """
 import argparse, base64, hashlib, json, logging, sys, time, urllib.error, urllib.request
@@ -44,11 +44,11 @@ def card_assets():
 
 
 def wait_for_scan(limit=300):
-    """Wait until Immich lists every JPG in the folder. Whatever it misses is handled next time."""
+    """Wait until every JPG in the folder has a thumbnail in Immich. Whatever it misses is handled next time."""
     wanted = {p for p in DEST.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg") and not p.name.startswith(".")}
     end = time.monotonic() + limit
-    while wanted - card_assets().keys() and time.monotonic() < end:
-        time.sleep(5)
+    while wanted - {p for p, a in card_assets().items() if a["thumbhash"]} and time.monotonic() < end:
+        time.sleep(10)
 
 
 def matches():
@@ -66,6 +66,10 @@ def clean_up(dry_run=False):
     pairs = matches()
     hearts = sum(p["isFavorite"] for p, _ in pairs)
     log.info("%d phone copies are the same file as a card photo, %d with a heart", len(pairs), hearts)
+    ready = [(p, c) for p, c in pairs if c["thumbhash"]]      # else the photo would look blank in the app
+    if len(ready) < len(pairs):
+        log.info("%d of them wait until the card photo has a thumbnail", len(pairs) - len(ready))
+    pairs = ready
     if dry_run or not pairs:
         return
     for phone, card in pairs:

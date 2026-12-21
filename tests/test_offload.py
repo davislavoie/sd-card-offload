@@ -99,10 +99,10 @@ class Offload(unittest.TestCase):
 
 class Immich(unittest.TestCase):
     """A fake Immich with one card photo and some phone uploads."""
-    def run_clean_up(self, phone, **kw):
+    def run_clean_up(self, phone, thumbhash="abc", **kw):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "a.JPG").write_bytes(b"photo")
-            card = {"id": "card", "originalPath": "/mnt/fuji/a.JPG", "isTrashed": False}
+            card = {"id": "card", "originalPath": "/mnt/fuji/a.JPG", "isTrashed": False, "thumbhash": thumbhash}
             calls = []
 
             def api(method, path, body=None):
@@ -129,8 +129,11 @@ class Immich(unittest.TestCase):
         self.assertEqual(self.run_clean_up([self.upload("card", libraryId="lib")]), [])
         self.assertEqual(self.run_clean_up([self.upload("same")], dry_run=True), [])
 
+    def test_waits_for_the_card_thumbnail(self):
+        self.assertEqual(self.run_clean_up([self.upload("same", isFavorite=True)], thumbhash=None), [])
+
     def test_failed_heart_copy_trashes_nothing(self):
-        with mock.patch.object(immich, "matches", return_value=[(self.upload("same"), {"id": "card"})]), \
+        with mock.patch.object(immich, "matches", return_value=[(self.upload("same"), {"id": "card", "thumbhash": "abc"})]), \
              mock.patch.object(immich, "api", side_effect=OSError("down")) as api:
             self.assertRaises(OSError, immich.clean_up)
         self.assertEqual(api.call_count, 1)
