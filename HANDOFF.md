@@ -33,7 +33,6 @@ There is nothing to compile, and no Python packages to install.
 ## Next steps
 0. Star ratings: built (`find_rating`, `send_ratings`), not yet seen with a really rated card. Check that a photo rated after its
    copy isn't copied again as `_2`, and that its stars reach the editor.
-1. Push branch `reader-name-immich-scan` (its latest commits exist only on the NUC) and merge it into `main`, once the user agrees.
-2. Notifications don't pop up on the iPhone with ntfy (a known problem of its app): switch `notify.py` to another service if wanted.
-3. The bracket step has only run on a test copy so far: check it with the next card that has a real bracket.
-4. The status light (`pico/`) is still untested.
+1. iPhone notifications (ntfy): the user reports the last one arrived (2026-12-22). Switch `notify.py` to another service only if they fail again.
+2. The bracket step has only run on a test copy so far: check it with the next card that has a real bracket.
+3. The status light (`pico/`) is still untested.
