@@ -1,6 +1,6 @@
 # SD card offload: handoff
 
-Last updated 2026-12-21. `README.md` says what each file does. The photo editor and the whole pipeline are described in
+Last updated 2026-12-22. `README.md` says what each file does. The photo editor and the whole pipeline are described in
 `apps/studio-server/HANDOFF.md` of the local LightCraft clone.
 
 ## State
@@ -33,7 +33,7 @@ There is nothing to compile, and no Python packages to install.
 ## Next steps
 0. Star ratings: built (`find_rating`, `send_ratings`), not yet seen with a really rated card. Check that a photo rated after its
    copy isn't copied again as `_2`, and that its stars reach the editor.
-1. Merge branch `reader-name-immich-scan` into `main`.
+1. Push branch `reader-name-immich-scan` (its latest commits exist only on the NUC) and merge it into `main`, once the user agrees.
 2. Notifications don't pop up on the iPhone with ntfy (a known problem of its app): switch `notify.py` to another service if wanted.
 3. The bracket step has only run on a test copy so far: check it with the next card that has a real bracket.
 4. The status light (`pico/`) is still untested.
