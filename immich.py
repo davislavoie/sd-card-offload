@@ -39,17 +39,18 @@ def search(**filters):
         page = found["nextPage"]
 
 
-def card_assets():
-    """Photos Immich knows in the card folder: {file on disk: asset}"""
-    return {DEST / a["originalPath"].removeprefix(INSIDE): a for a in search(libraryId=LIBRARY)
-            if a["originalPath"].startswith(INSIDE) and not a["isTrashed"]}
+def card_assets(trashed=False):
+    """Photos Immich knows in the card folder: {file on disk: asset}. `trashed`: also those in its trash."""
+    return {DEST / a["originalPath"].removeprefix(INSIDE): a for a in search(libraryId=LIBRARY, withDeleted=trashed)
+            if a["originalPath"].startswith(INSIDE) and (trashed or not a["isTrashed"])}
 
 
 def wait_for_scan(limit=300):
     """Wait until every JPG in the folder has a thumbnail in Immich. Whatever it misses is handled next time."""
     wanted = {p for p in DEST.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg") and not p.name.startswith(".")}
     end = time.monotonic() + limit
-    while wanted - {p for p, a in card_assets().items() if a["thumbhash"]} and time.monotonic() < end:
+    # (a photo deleted in Immich is done too)
+    while wanted - {p for p, a in card_assets(trashed=True).items() if a["thumbhash"] or a["isTrashed"]} and time.monotonic() < end:
         time.sleep(10)
 
 

@@ -21,8 +21,8 @@ Immich's trash → each RAW under its JPG → the editor imports the photos → 
 There is nothing to compile, and no Python packages to install.
 
 ## Next steps
-0. Star ratings from the camera: not started, planned in the editor's handoff. This side's part: compare the rating in the
-   Fujifilm maker note (tag 0x1431) on the card with the copy's and send new ones to the editor, without copying the photo again.
+0. Star ratings: built (`find_rating`, `send_ratings`), not yet seen with a really rated card. Check that a photo rated after its
+   copy isn't copied again as `_2`, and that its stars reach the editor.
 1. Merge branch `reader-name-immich-scan` into `main`.
 2. Notifications don't pop up on the iPhone with ntfy (a known problem of its app): switch `notify.py` to another service if wanted.
 3. The bracket step has only run on a test copy so far: check it with the next card that has a real bracket.

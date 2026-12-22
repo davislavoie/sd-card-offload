@@ -17,8 +17,14 @@ def jpeg(date="2026:12:15 17:30:00", body=b"pixels"):
     return b"\xff\xd8\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1 + b"\xff\xda\0\2" + body
 
 
-def raf(**kw):
-    return b"FUJIFILMCCD-RAW ".ljust(84, b"\0") + struct.pack(">II", 160, 0).ljust(76, b"\0") + jpeg(**kw) + b"raw" * 1000
+def raf(photo=jpeg, **kw):
+    return b"FUJIFILMCCD-RAW ".ljust(84, b"\0") + struct.pack(">II", 160, 0).ljust(76, b"\0") + photo(**kw) + b"raw" * 1000
+
+
+def rated(stars=0, body=b"pixels"):
+    """A photo with a Fujifilm maker note (put where only its header matters)."""
+    note = b"FUJIFILM" + struct.pack("<IHHHIII", 12, 1, 0x1431, 4, 1, stars, 0)
+    return jpeg(body=note + body)
 
 
 class Offload(unittest.TestCase):
@@ -49,6 +55,33 @@ class Offload(unittest.TestCase):
         self.assertEqual((self.dest / self.files()[1]).read_bytes(), raf())
         self.assertEqual(self.states, ["COPYING", "DONE"])
         self.assertEqual(self.sent, ["SD card copying", "SD card done"])
+
+    def test_stars_go_to_the_editor(self):
+        sent = []
+        p = mock.patch.object(offload, "send_ratings", sent.append); p.start(); self.addCleanup(p.stop)
+        self.put("DSCF0001.JPG", rated(4)); self.put("DSCF0001.RAF", raf(rated)); self.put("DSCF0002.JPG", rated())
+        self.put("DSCF0003.JPG", jpeg())
+        self.run_it()
+        self.assertEqual(sent, [{"2026/2026-12-15/DSCF0001": 4, "2026/2026-12-15/DSCF0002": 0}])
+
+    def test_rated_after_the_copy_is_the_same_photo(self):
+        sent = []
+        p = mock.patch.object(offload, "send_ratings", sent.append); p.start(); self.addCleanup(p.stop)
+        for later in (1_700_000_000, 1_700_009_000):         # whether or not rating changes the file's time
+            self.put("DSCF0001.JPG", rated()); self.put("DSCF0001.RAF", raf(rated)); self.run_it()
+            before = self.files()
+            self.put("DSCF0001.JPG", rated(5), later); self.put("DSCF0001.RAF", raf(rated, stars=5), later); self.run_it()
+            self.assertEqual(self.files(), before)
+            self.assertEqual((self.dest / before[0]).read_bytes(), rated())      # the copy is never changed
+            self.assertEqual(sent[-1], {"2026/2026-12-15/DSCF0001": 5})
+        # another photo with the same name, size and other stars is still another photo
+        self.put("DSCF0001.JPG", rated(3, b"PIXELS"), 1_700_019_000); self.run_it()
+        self.assertIn("2026/2026-12-15/DSCF0001_2.JPG", self.files())
+
+    def test_an_editor_that_is_off_never_fails_the_copy(self):
+        with mock.patch.object(offload.urllib.request, "urlopen", side_effect=OSError("off")):
+            self.put("DSCF0001.JPG", rated(2))
+            self.assertEqual(self.run_it(), 0)
 
     def test_failed_copy_is_reported(self):
         self.put("DSCF0001.JPG", jpeg())
