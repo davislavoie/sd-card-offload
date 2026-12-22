@@ -31,8 +31,7 @@ Install the timer: `cp user/* ~/.config/systemd/user/ && systemctl --user daemon
 There is nothing to compile, and no Python packages to install.
 
 ## Next steps
-0. Star ratings: built (`find_rating`, `send_ratings`), not yet seen with a really rated card. Check that a photo rated after its
-   copy isn't copied again as `_2`, and that its stars reach the editor.
+0. Star ratings: seen working with a real card on 2026-12-22 (2 photos rated after their copy: stars arrived, no `_2`).
 1. iPhone notifications (ntfy): the user reports the last one arrived (2026-12-22). Switch `notify.py` to another service only if they fail again.
-2. The bracket step has only run on a test copy so far: check it with the next card that has a real bracket.
+2. Real brackets (2026-12-22) weren't merged by themselves: the editor hadn't imported them yet. Fixed in the editor; check with the next one.
 3. The status light (`pico/`) is still untested.
