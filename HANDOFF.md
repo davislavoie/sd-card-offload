@@ -19,6 +19,8 @@ the scan after a card: a JPG in the trash takes its RAW along (restoring it rest
 goes on the library's skip list. It compares with `~/.config/sd-offload/immich-photos.json`; more than half gone at once is taken for
 a broken Immich and ignored. `python3 deleted.py --bring-back DSCF1440` undoes it. The files stay on the drive. Fuji Studio
 is told too and moves the shots to its Recently Deleted (and back).
+The same run sends Fuji Studio the hearted shots, which get one star there (`hearts`): the pushed edit decides, else the JPG, else the RAW.
+A hearted phone copy counts for the card photo of the same second, if there is exactly one.
 Install the timer: `cp user/* ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now immich-deleted.timer`
 
 ## How to set up and change it

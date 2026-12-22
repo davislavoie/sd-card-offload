@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep photos deleted in Immich deleted.
+"""Keep photos deleted in Immich deleted, and tell the editor about them and about hearts.
 
     deleted.py                          run by a timer every 10 minutes, and before each scan after a card
     deleted.py --bring-back DSCF1440    let Immich show a photo again whose trash was emptied
@@ -8,6 +8,7 @@ Immich may only read the photo folders, so deleting there never deletes the file
 - A JPG in the trash takes its RAW along, which would show up in its place. Restoring the JPG restores the RAW.
 - A photo gone from the trash too goes on the library's list of files to skip (its exclusion patterns).
 - Fuji Studio is told, and moves these photos to its Recently Deleted (and back).
+- A heart in Immich is a star in Fuji Studio.
 The files themselves are never touched. Until the trash is emptied, everything can be restored in Immich as usual.
 """
 import argparse, fcntl, json, logging, os, re, sys, urllib.request
@@ -76,19 +77,42 @@ def tell_studio(photos, skip):
     if len(shots) > max(50, (len(photos) + len(skip)) // 4):       # (two files each: half of all shots)
         log.warning("%d deleted shots, too many to believe: Fuji Studio not told", len(shots))
         return
+    post("deleted", [s.removeprefix(immich.INSIDE) for s in shots])
+
+
+def post(what, shots):
     try:
-        body = json.dumps({"shots": [s.removeprefix(immich.INSIDE) for s in shots]}).encode()
-        with urllib.request.urlopen(urllib.request.Request(immich.STUDIO + "deleted", body, method="POST"), timeout=15):
+        body = json.dumps({"shots": shots}).encode()
+        with urllib.request.urlopen(urllib.request.Request(immich.STUDIO + what, body, method="POST"), timeout=15):
             pass
     except (OSError, ValueError) as e:
-        log.warning("Fuji Studio not told about deleted photos: %s", e)
+        log.warning("Fuji Studio not told about %s: %s", what, e)
+
+
+def hearts(card, edits, phone):
+    """Shots with a heart. The photo on top of the stack decides, as that is the one seen: the edit, else the JPG, else the RAW.
+    Also a heart on a phone copy (phones re-encode, so it isn't the same file) of the one shot taken in that second."""
+    top, at = {}, {}
+    for inside, photos in ((immich.INSIDE, card), (LIBRARIES["Edits"][2] if "Edits" in LIBRARIES else "", edits)):
+        for path, a in sorted(photos.items(), key=lambda x: not x[0].lower().endswith(".raf")):       # later ones win
+            if not a["isTrashed"]:
+                shot = os.path.splitext(path.removeprefix(inside))[0]
+                top[shot] = a["isFavorite"]
+                if photos is card:
+                    at.setdefault(a["localDateTime"][:19], set()).add(shot)
+    found = {shot for shot, heart in top.items() if heart}
+    for a in phone:
+        same = at.get(a["localDateTime"][:19], ())
+        if len(same) == 1:
+            found |= same
+    return sorted(found)
 
 
 def keep_deleted():
     STATE.parent.mkdir(parents=True, exist_ok=True)
     with open(STATE.with_suffix(".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        state = load()
+        state, seen = load(), {}
         for name, (library, folder, inside) in LIBRARIES.items():
             photos = {a["originalPath"]: a for a in immich.search(libraryId=library, withDeleted=True)}
             mine = state.setdefault(name, {"photos": [], "skip": []})
@@ -100,6 +124,7 @@ def keep_deleted():
             if gone:
                 skipped(name, lambda now: now + [x for x in map(pattern, gone) if x not in now])
                 log.info("%s: %d deleted photos stay deleted", name, len(gone))
+            seen[name] = photos
             mine["photos"] = sorted(photos)
             mine["skip"] = sorted(set(mine["skip"]) - photos.keys() | set(gone))
             if library == immich.LIBRARY:
@@ -107,6 +132,9 @@ def keep_deleted():
             save(state)
             if library == immich.LIBRARY:
                 tell_studio(photos, mine["skip"])
+        if len(seen) == len(LIBRARIES) and seen["Fuji X70"]:
+            phone = [a for a in immich.search(model=immich.CAMERA, isFavorite=True) if not a.get("libraryId") and not a["isTrashed"]]
+            post("hearts", hearts(seen["Fuji X70"], seen.get("Edits", {}), phone))
 
 
 def hidden():

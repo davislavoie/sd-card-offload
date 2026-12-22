@@ -235,8 +235,8 @@ class Deleted(unittest.TestCase):
                   mock.patch.object(immich, "DEST", self.dir), mock.patch.object(immich, "api", self.api)):
             p.start(); self.addCleanup(p.stop)
         deleted.log.disabled = True
-        self.told = []
-        p = mock.patch.object(deleted.urllib.request, "urlopen", lambda r, timeout: self.told.append(json.loads(r.data)["shots"]) or mock.MagicMock())
+        self.told, self.loved = [], []
+        p = mock.patch.object(deleted.urllib.request, "urlopen", lambda r, timeout: (self.told if r.full_url.endswith("deleted") else self.loved).append(json.loads(r.data)["shots"]) or mock.MagicMock())
         p.start(); self.addCleanup(p.stop)
         for name in ("DSCF1.JPG", "DSCF1.RAF", "DSCF2.JPG", "DSCF2.RAF"):
             (self.dir / name).write_bytes(b"x")
@@ -244,7 +244,8 @@ class Deleted(unittest.TestCase):
 
     def api(self, method, path, body=None):
         if path == "/search/metadata":
-            return {"assets": {"items": [dict(a) for a in self.db.values()], "nextPage": None}}
+            found = [] if "model" in body else [dict(a) for a in self.db.values()]
+            return {"assets": {"items": found, "nextPage": None}}
         if path.startswith("/libraries/") and method == "PUT":
             self.skip = body.get("exclusionPatterns", self.skip); return {"exclusionPatterns": self.skip}
         if path.endswith("/scan"):
@@ -258,7 +259,8 @@ class Deleted(unittest.TestCase):
             inside = immich.INSIDE + p.name
             if inside not in self.db and inside not in self.skip:
                 self.n += 1
-                self.db[inside] = {"id": str(self.n), "originalPath": inside, "isTrashed": False}
+                self.db[inside] = {"id": str(self.n), "originalPath": inside, "isTrashed": False, "isFavorite": False,
+                                   "localDateTime": f"2026-12-06T10:00:{self.n // 2:02}.000Z"}
 
     def trash(self, name, on=True):
         self.db[immich.INSIDE + name]["isTrashed"] = on
@@ -280,6 +282,18 @@ class Deleted(unittest.TestCase):
             deleted.bring_back("DSCF1")
         self.assertEqual(len(self.shown()), 4)
         self.assertEqual(self.skip, ["**/*.part"])
+
+    def test_hearts(self):
+        self.db[immich.INSIDE + "DSCF2.JPG"]["isFavorite"] = True; deleted.keep_deleted()
+        self.assertEqual(self.loved, [[], ["DSCF2"]])
+        a = lambda heart, second=1: {"isTrashed": False, "isFavorite": heart, "localDateTime": f"2026-12-06T10:00:{second:02}.000Z"}
+        with mock.patch.dict(deleted.LIBRARIES, {"Edits": ("e", self.dir, "/mnt/edits/")}):
+            card = {"/mnt/fuji/A.JPG": a(True), "/mnt/fuji/A.RAF": a(False), "/mnt/fuji/B.RAF": a(True, 2), "/mnt/fuji/C.JPG": a(False, 3),
+                    "/mnt/fuji/D.JPG": a(False, 4), "/mnt/fuji/E.JPG": a(False, 4)}
+            self.assertEqual(deleted.hearts(card, {}, []), ["A", "B"])
+            self.assertEqual(deleted.hearts(card, {"/mnt/edits/A.jpg": a(False), "/mnt/edits/C.jpg": a(True)}, []), ["B", "C"])
+            # a phone copy counts for the one shot of its second, not for one of two
+            self.assertEqual(deleted.hearts(card, {}, [a(True, 3), a(True, 4), a(True, 9)]), ["A", "B", "C"])
 
     def test_restoring_works_as_usual(self):
         self.trash("DSCF1.JPG"); deleted.keep_deleted()
