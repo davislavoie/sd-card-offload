@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+import deleted
 import immich
 import notify
 import offload
@@ -221,6 +222,78 @@ class Immich(unittest.TestCase):
     def test_immich_problem_never_fails_the_copy(self):
         with mock.patch.object(immich, "api", side_effect=OSError("down")):
             immich.after_copy()
+
+
+class Deleted(unittest.TestCase):
+    """Photos deleted in Immich, against a small stand-in for it."""
+    def setUp(self):
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup)
+        self.dir = Path(t.name); self.n = 0
+        self.db, self.skip = {}, ["**/*.part"]
+        libraries = {"Fuji X70": (immich.LIBRARY, self.dir, immich.INSIDE)}
+        for p in (mock.patch.object(deleted, "STATE", self.dir / "s" / "state.json"), mock.patch.object(deleted, "LIBRARIES", libraries),
+                  mock.patch.object(immich, "DEST", self.dir), mock.patch.object(immich, "api", self.api)):
+            p.start(); self.addCleanup(p.stop)
+        deleted.log.disabled = True
+        for name in ("DSCF1.JPG", "DSCF1.RAF", "DSCF2.JPG", "DSCF2.RAF"):
+            (self.dir / name).write_bytes(b"x")
+        self.scan(); deleted.keep_deleted()
+
+    def api(self, method, path, body=None):
+        if path == "/search/metadata":
+            return {"assets": {"items": [dict(a) for a in self.db.values()], "nextPage": None}}
+        if path.startswith("/libraries/") and method == "PUT":
+            self.skip = body.get("exclusionPatterns", self.skip); return {"exclusionPatterns": self.skip}
+        if path.endswith("/scan"):
+            return self.scan()
+        for a in self.db.values():
+            if a["id"] in body["ids"]:
+                a["isTrashed"] = {"/assets": True, "/trash/restore/assets": False}[path]
+
+    def scan(self):
+        for p in self.dir.glob("DSCF*"):
+            inside = immich.INSIDE + p.name
+            if inside not in self.db and inside not in self.skip:
+                self.n += 1
+                self.db[inside] = {"id": str(self.n), "originalPath": inside, "isTrashed": False}
+
+    def trash(self, name, on=True):
+        self.db[immich.INSIDE + name]["isTrashed"] = on
+
+    def shown(self):
+        return sorted(Path(p).name for p, a in self.db.items() if not a["isTrashed"])
+
+    def test_a_deleted_photo_stays_deleted_and_can_come_back(self):
+        self.trash("DSCF1.JPG"); deleted.keep_deleted()
+        self.assertEqual(self.shown(), ["DSCF2.JPG", "DSCF2.RAF"])                      # its RAW went along
+        self.db = {p: a for p, a in self.db.items() if not a["isTrashed"]}              # the trash is emptied
+        deleted.keep_deleted(); self.scan(); deleted.keep_deleted(); self.scan()
+        self.assertEqual(self.shown(), ["DSCF2.JPG", "DSCF2.RAF"])
+        self.assertIn("**/*.part", self.skip)
+        self.assertEqual({p.name for p in deleted.hidden()}, {"DSCF1.JPG", "DSCF1.RAF"})
+        self.assertTrue((self.dir / "DSCF1.RAF").exists())
+        with mock.patch("builtins.print"):
+            deleted.bring_back("DSCF1")
+        self.assertEqual(len(self.shown()), 4)
+        self.assertEqual(self.skip, ["**/*.part"])
+
+    def test_restoring_works_as_usual(self):
+        self.trash("DSCF1.JPG"); deleted.keep_deleted()
+        self.trash("DSCF1.JPG", False); deleted.keep_deleted()
+        self.assertEqual(len(self.shown()), 4)
+        # only the RAW restored: it is wanted
+        self.trash("DSCF1.JPG"); deleted.keep_deleted(); self.trash("DSCF1.RAF", False); deleted.keep_deleted()
+        self.assertIn("DSCF1.RAF", self.shown())
+
+    def test_a_raw_deleted_by_itself_leaves_the_jpg(self):
+        self.trash("DSCF1.RAF"); deleted.keep_deleted(); deleted.keep_deleted()
+        self.assertEqual(self.shown(), ["DSCF1.JPG", "DSCF2.JPG", "DSCF2.RAF"])
+
+    def test_an_empty_immich_is_not_somebody_deleting(self):
+        for i in range(30):
+            (self.dir / f"DSCF9{i}.JPG").write_bytes(b"x")
+        self.scan(); deleted.keep_deleted(); self.db = {}; deleted.keep_deleted(); self.scan()
+        self.assertEqual(len(self.shown()), 34)
 
 
 if __name__ == "__main__":

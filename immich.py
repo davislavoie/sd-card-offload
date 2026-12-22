@@ -47,7 +47,8 @@ def card_assets(trashed=False):
 
 def wait_for_scan(limit=300):
     """Wait until every JPG in the folder has a thumbnail in Immich. Whatever it misses is handled next time."""
-    wanted = {p for p in DEST.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg") and not p.name.startswith(".")}
+    import deleted
+    wanted = {p for p in DEST.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg") and not p.name.startswith(".")} - deleted.hidden()
     end = time.monotonic() + limit
     # (a photo deleted in Immich is done too)
     while wanted - {p for p, a in card_assets(trashed=True).items() if a["thumbhash"] or a["isTrashed"]} and time.monotonic() < end:
@@ -108,7 +109,9 @@ def tell_studio(what="refresh", did="Fuji Studio is importing"):
 
 def after_copy():
     """Optional: a problem here never fails the copy."""
+    import deleted                                        # (it uses this module)
     try:
+        deleted.keep_deleted()                            # before the scan, which would add them again
         api("POST", f"/libraries/{LIBRARY}/scan")
         log.info("Immich scan started")
         wait_for_scan()
