@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Keep photos deleted in Immich deleted.
 
-    deleted.py                          run by a timer every hour, and before each scan after a card
+    deleted.py                          run by a timer every 10 minutes, and before each scan after a card
     deleted.py --bring-back DSCF1440    let Immich show a photo again whose trash was emptied
 
 Immich may only read the photo folders, so deleting there never deletes the file, and the next scan would add it again.
 - A JPG in the trash takes its RAW along, which would show up in its place. Restoring the JPG restores the RAW.
 - A photo gone from the trash too goes on the library's list of files to skip (its exclusion patterns).
+- Fuji Studio is told, and moves these photos to its Recently Deleted (and back).
 The files themselves are never touched. Until the trash is emptied, everything can be restored in Immich as usual.
 """
-import argparse, fcntl, json, logging, os, re, sys
+import argparse, fcntl, json, logging, os, re, sys, urllib.request
 from pathlib import Path
 
 import immich
@@ -49,7 +50,7 @@ def trash_raws(photos, state):
         if not path.lower().endswith(".raf"):
             continue
         jpg = next((photos[p] for e in (".JPG", ".jpg", ".JPEG", ".jpeg") if (p := path[:-4] + e) in photos), None)
-        if jpg and jpg["isTrashed"] and not a["isTrashed"]:
+        if jpg and jpg["isTrashed"] and not jpg.get("isOffline") and not a["isTrashed"]:
             # (a RAW restored by itself after we trashed it is wanted: leave it)
             if a["id"] not in ours:
                 take.append(a["id"])
@@ -64,6 +65,23 @@ def trash_raws(photos, state):
         immich.api("POST", "/trash/restore/assets", {"ids": back})
         log.info("%d RAWs restored with their JPG", len(back))
     state["raws"] = sorted(ours | set(take))
+
+
+def tell_studio(photos, skip):
+    """Which shots are deleted: by their JPG, or by the RAW where that is all there is. Optional: the next run says it again."""
+    # (offline: the file is missing, say with the drive unplugged; nobody deleted that)
+    gone = {p for p, a in photos.items() if a["isTrashed"] and not a.get("isOffline")} | set(skip)
+    jpgs = {os.path.splitext(p)[0]: p for p in {*photos, *skip} if p.lower().endswith((".jpg", ".jpeg"))}
+    shots = sorted({s for p in gone if jpgs.get(s := os.path.splitext(p)[0], p) == p})
+    if len(shots) > max(50, (len(photos) + len(skip)) // 4):       # (two files each: half of all shots)
+        log.warning("%d deleted shots, too many to believe: Fuji Studio not told", len(shots))
+        return
+    try:
+        body = json.dumps({"shots": [s.removeprefix(immich.INSIDE) for s in shots]}).encode()
+        with urllib.request.urlopen(urllib.request.Request(immich.STUDIO + "deleted", body, method="POST"), timeout=15):
+            pass
+    except (OSError, ValueError) as e:
+        log.warning("Fuji Studio not told about deleted photos: %s", e)
 
 
 def keep_deleted():
@@ -87,6 +105,8 @@ def keep_deleted():
             if library == immich.LIBRARY:
                 trash_raws(photos, state)
             save(state)
+            if library == immich.LIBRARY:
+                tell_studio(photos, mine["skip"])
 
 
 def hidden():

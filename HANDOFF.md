@@ -14,10 +14,11 @@ Immich's trash → each RAW under its JPG → the editor imports the photos → 
 - Tests: `python3 -m unittest discover -s tests`. They never touch the real Immich or send notifications.
 
 ## Photos deleted in Immich (`deleted.py`)
-Immich can't delete the originals, so its next scan used to add them again. Now, every hour (user timer `immich-deleted`) and before
+Immich can't delete the originals, so its next scan used to add them again. Now, every 10 minutes (user timer `immich-deleted`) and before
 the scan after a card: a JPG in the trash takes its RAW along (restoring it restores the RAW), and what is gone from the trash too
 goes on the library's skip list. It compares with `~/.config/sd-offload/immich-photos.json`; more than half gone at once is taken for
-a broken Immich and ignored. `python3 deleted.py --bring-back DSCF1440` undoes it. The files stay on the drive and in the editor.
+a broken Immich and ignored. `python3 deleted.py --bring-back DSCF1440` undoes it. The files stay on the drive. Fuji Studio
+is told too and moves the shots to its Recently Deleted (and back).
 Install the timer: `cp user/* ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now immich-deleted.timer`
 
 ## How to set up and change it

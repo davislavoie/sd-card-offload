@@ -1,4 +1,4 @@
-import base64, hashlib, os, struct, sys, tempfile, unittest
+import base64, hashlib, json, os, struct, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -235,6 +235,9 @@ class Deleted(unittest.TestCase):
                   mock.patch.object(immich, "DEST", self.dir), mock.patch.object(immich, "api", self.api)):
             p.start(); self.addCleanup(p.stop)
         deleted.log.disabled = True
+        self.told = []
+        p = mock.patch.object(deleted.urllib.request, "urlopen", lambda r, timeout: self.told.append(json.loads(r.data)["shots"]) or mock.MagicMock())
+        p.start(); self.addCleanup(p.stop)
         for name in ("DSCF1.JPG", "DSCF1.RAF", "DSCF2.JPG", "DSCF2.RAF"):
             (self.dir / name).write_bytes(b"x")
         self.scan(); deleted.keep_deleted()
@@ -270,6 +273,7 @@ class Deleted(unittest.TestCase):
         deleted.keep_deleted(); self.scan(); deleted.keep_deleted(); self.scan()
         self.assertEqual(self.shown(), ["DSCF2.JPG", "DSCF2.RAF"])
         self.assertIn("**/*.part", self.skip)
+        self.assertEqual(self.told[0], []); self.assertEqual(self.told[1:], [["DSCF1"]] * (len(self.told) - 1))
         self.assertEqual({p.name for p in deleted.hidden()}, {"DSCF1.JPG", "DSCF1.RAF"})
         self.assertTrue((self.dir / "DSCF1.RAF").exists())
         with mock.patch("builtins.print"):
@@ -288,6 +292,7 @@ class Deleted(unittest.TestCase):
     def test_a_raw_deleted_by_itself_leaves_the_jpg(self):
         self.trash("DSCF1.RAF"); deleted.keep_deleted(); deleted.keep_deleted()
         self.assertEqual(self.shown(), ["DSCF1.JPG", "DSCF2.JPG", "DSCF2.RAF"])
+        self.assertEqual(self.told[-1], [])
 
     def test_an_empty_immich_is_not_somebody_deleting(self):
         for i in range(30):

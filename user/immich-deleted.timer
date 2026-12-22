@@ -2,7 +2,7 @@
 Description=Keep photos deleted in Immich deleted (before Immich's own scan at midnight, too)
 
 [Timer]
-OnCalendar=*-*-* *:50
+OnCalendar=*:0/10
 Persistent=true
 
 [Install]
