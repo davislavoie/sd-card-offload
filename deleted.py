@@ -9,6 +9,7 @@ Immich may only read the photo folders, so deleting there never deletes the file
 - A photo gone from the trash too goes on the library's list of files to skip (its exclusion patterns).
 - Fuji Studio is told, and moves these photos to its Recently Deleted (and back).
 - A heart in Immich is a star in Fuji Studio.
+- The album "Fuji X70" is kept up to date (immich.fill_album).
 The files themselves are never touched. Until the trash is emptied, everything can be restored in Immich as usual.
 """
 import argparse, fcntl, json, logging, os, re, sys, urllib.request
@@ -164,6 +165,12 @@ if __name__ == "__main__":
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
-        bring_back(args.bring_back) if args.bring_back else keep_deleted()
+        if args.bring_back:
+            bring_back(args.bring_back)
+        else:
+            try:
+                keep_deleted()
+            finally:
+                immich.fill_album()
     except OSError as e:
         sys.exit(str(e))

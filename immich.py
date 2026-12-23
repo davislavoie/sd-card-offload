@@ -6,7 +6,8 @@ group each RAW under its JPG.
 
 Only a phone upload that is exactly the same file (SHA-1) as a card photo is touched. Its heart
 and albums go to the card photo first, once that has a thumbnail, then it goes to Immich's trash, never straight to deletion.
-Needs an Immich API key with library.update, asset.read, asset.copy, asset.delete, stack.read and stack.create.
+Needs an Immich API key with library.update, asset.read, asset.copy, asset.delete, stack.read and stack.create,
+and for the album album.read, album.create, albumAsset.create and albumAsset.delete.
 """
 import argparse, base64, hashlib, json, logging, sys, time, urllib.error, urllib.request
 from pathlib import Path
@@ -17,6 +18,7 @@ KEY_FILE = Path.home() / ".config/sd-offload/immich-key"
 DEST, INSIDE = Path("/mnt/photos/fuji"), "/mnt/fuji/"         # the same folder, here and inside Immich
 CAMERA = "X70"
 STUDIO = "http://100.107.153.41:8095/api/"                   # Fuji Studio, the photo editor
+ALBUM, ALBUM_FILE = "Fuji X70", Path.home() / ".config/sd-offload/album.json"      # its id, and the photos put in it
 log = logging.getLogger("offload")
 
 
@@ -98,6 +100,50 @@ def stack_raws(dry_run=False):
         api("POST", "/stacks", {"assetIds": [s["jpg"], s["raw"]]})        # the first one is the one shown
 
 
+def album_photos():
+    """(photos to show, photos not to show): one per shot. Immich closes up stacks in the timeline but not in albums or
+    search, so the album gets only the top of each stack, and no phone copy of a shot that is there from the card."""
+    stacks = api("GET", "/stacks")
+    under = {a["id"] for s in stacks for a in s["assets"] if a["id"] != s["primaryAssetId"]}
+    photos = [a for a in search(model=CAMERA) if not a["isTrashed"]]
+    seconds = {a["localDateTime"][:19] for a in photos if a.get("libraryId")}
+    twice = {a["id"] for a in photos if not a.get("libraryId") and a["localDateTime"][:19] in seconds}
+    return {a["id"] for a in photos} - under - twice, under | twice
+
+
+def fill_album(dry_run=False):
+    """Keep the album of all X70 photos up to date. Photos somebody takes out or adds, a new name, and deleting the album are respected."""
+    show, hide = album_photos()
+    state = json.loads(ALBUM_FILE.read_text()) if ALBUM_FILE.exists() else None
+    if state and state["id"] not in {a["id"] for a in api("GET", "/albums")}:
+        return log.info("the album was deleted in Immich: left that way (remove %s to have it made again)", ALBUM_FILE)
+    inside = {a["id"] for a in search(albumIds=[state["id"]])} if state else set()
+    ours = set(state["photos"]) if state else set()
+    new, old = sorted(show - inside - ours), sorted(inside & hide & ours)
+    if new or old or dry_run:
+        log.info("album: %d photos to add, %d to take out", len(new), len(old))
+    if dry_run:
+        return
+
+    def save():
+        ALBUM_FILE.parent.mkdir(parents=True, exist_ok=True)
+        part = ALBUM_FILE.with_suffix(".part")
+        part.write_text(json.dumps({"id": state["id"], "photos": sorted(ours)}))
+        part.replace(ALBUM_FILE)
+    if not state:
+        if new:
+            state, ours = api("POST", "/albums", {"albumName": ALBUM, "assetIds": new}), set(new)
+            save()
+        return
+    if new:
+        api("PUT", f"/albums/{state['id']}/assets", {"ids": new})
+        ours |= set(new); save()
+    if old:
+        api("DELETE", f"/albums/{state['id']}/assets", {"ids": old})
+    if ours & hide:                                     # (so that one that comes back on top goes in again)
+        ours -= hide; save()
+
+
 def tell_studio(what="refresh", did="Fuji Studio is importing"):
     """Have the editor import the new photos, or merge the new brackets. Optional, like everything after the copy."""
     try:
@@ -136,5 +182,6 @@ if __name__ == "__main__":
         else:
             clean_up(args.dry_run)
             stack_raws(args.dry_run)
+            fill_album(args.dry_run)
     except OSError as e:
         sys.exit(str(e))

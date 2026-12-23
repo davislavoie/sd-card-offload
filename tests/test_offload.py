@@ -213,6 +213,36 @@ class Immich(unittest.TestCase):
             immich.stack_raws()
         self.assertEqual(made, [["d/1.JPG", "d/1.RAF"]])
 
+    def test_album_shows_each_shot_once(self):
+        def asset(id, second, library="lib"):
+            return {"id": id, "libraryId": library, "isTrashed": False, "localDateTime": f"2026-12-06T10:00:{second:02}.000Z"}
+        photos = [asset("jpg", 1), asset("raw", 1), asset("other", 2), asset("copy", 2, None), asset("phone", 3, None)]
+        stack = {"primaryAssetId": "jpg", "assets": [{"id": "jpg"}, {"id": "raw"}]}
+        albums, calls = {}, []
+
+        def api(method, path, body=None):
+            calls.append(method)
+            if path == "/stacks":
+                return [stack]
+            if path == "/search/metadata":
+                items = [{"id": i} for i in albums[body["albumIds"][0]]] if "albumIds" in body else photos
+                return {"assets": {"items": items, "nextPage": None}}
+            if path == "/albums" and method == "GET":
+                return [{"id": i} for i in albums]
+            if path == "/albums":
+                albums["new"] = set(body["assetIds"]); return {"id": "new"}
+            (albums["new"].update if method == "PUT" else albums["new"].difference_update)(body["ids"])
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(immich, "api", api), mock.patch.object(immich, "ALBUM_FILE", Path(d) / "a.json"):
+            immich.fill_album(dry_run=True); self.assertEqual(albums, {})
+            immich.fill_album(); self.assertEqual(albums["new"], {"jpg", "other", "phone"})
+            albums["new"].remove("other"); albums["new"].add("mine")          # by hand: both stay that way
+            photos.append(asset("edit", 1)); stack["assets"].append({"id": "edit"}); stack["primaryAssetId"] = "edit"
+            immich.fill_album(); self.assertEqual(albums["new"], {"edit", "phone", "mine"})
+            photos.pop(); stack["assets"].pop(); stack["primaryAssetId"] = "jpg"; albums["new"].remove("edit")      # the edit is gone
+            immich.fill_album(); self.assertEqual(albums["new"], {"jpg", "phone", "mine"})
+            calls.clear(); immich.fill_album(); self.assertNotIn("PUT", calls); self.assertNotIn("DELETE", calls)
+            albums.clear(); immich.fill_album(); self.assertEqual(albums, {})
+
     def test_failed_heart_copy_trashes_nothing(self):
         with mock.patch.object(immich, "matches", return_value=[(self.upload("same"), {"id": "card", "thumbhash": "abc"})]), \
              mock.patch.object(immich, "api", side_effect=OSError("down")) as api:
