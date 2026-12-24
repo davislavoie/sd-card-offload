@@ -25,8 +25,8 @@ A hearted phone copy counts for the card photo of the same second, if there is e
 Immich shows stacks closed up in the timeline, not in search or albums. So this album holds one photo per shot: tops of stacks, without raws,
 bracket shots, or phone copies taken in the same second as a card photo. `deleted.py` updates it every 10 minutes; `~/.config/sd-offload/album.json`
 has its id and what we put in. Photos taken out by hand stay out; a deleted album isn't made again unless that file is removed.
-The key needs `albumAsset.create` and `albumAsset.delete`; without them the album is made but never updated (403 in the journal).
-Known: DSCF1390 is in neither the timeline nor the album, because its edit, on top of the stack, is in Immich's trash.
+The key has `albumAsset.create` and `albumAsset.delete` (both tried on the real album 23 Dec); without them the album is never updated (403 in the journal).
+If the edit on top of a stack is trashed in Immich, the whole shot vanishes from the timeline and the album until the edit is restored (DSCF1390, restored 24 Dec).
 
 Install the timer: `cp user/* ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now immich-deleted.timer`
 
