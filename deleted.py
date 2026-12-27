@@ -49,9 +49,9 @@ def trash_raws(photos, state):
     """The RAW of a JPG in the trash goes there too, and comes back with it."""
     ours, take, back = set(state.get("raws", [])), [], []
     for path, a in photos.items():
-        if not path.lower().endswith(".raf"):
+        if os.path.splitext(path)[1].lower() not in immich.RAWS:
             continue
-        jpg = next((photos[p] for e in (".JPG", ".jpg", ".JPEG", ".jpeg") if (p := path[:-4] + e) in photos), None)
+        jpg = next((photos[p] for e in (".JPG", ".jpg", ".JPEG", ".jpeg") if (p := os.path.splitext(path)[0] + e) in photos), None)
         if jpg and jpg["isTrashed"] and not jpg.get("isOffline") and not a["isTrashed"]:
             # (a RAW restored by itself after we trashed it is wanted: leave it)
             if a["id"] not in ours:
@@ -71,6 +71,8 @@ def trash_raws(photos, state):
 
 def tell_studio(photos, skip):
     """Which shots are deleted: by their JPG, or by the RAW where that is all there is. Optional: the next run says it again."""
+    # (only the X70's: it doesn't have other cameras)
+    photos, skip = {p: a for p, a in photos.items() if p.startswith(immich.INSIDE)}, [p for p in skip if p.startswith(immich.INSIDE)]
     # (offline: the file is missing, say with the drive unplugged; nobody deleted that)
     gone = {p for p, a in photos.items() if a["isTrashed"] and not a.get("isOffline")} | set(skip)
     jpgs = {os.path.splitext(p)[0]: p for p in {*photos, *skip} if p.lower().endswith((".jpg", ".jpeg"))}
@@ -96,7 +98,7 @@ def hearts(card, edits, phone):
     top, at = {}, {}
     for inside, photos in ((immich.INSIDE, card), (LIBRARIES["Edits"][2] if "Edits" in LIBRARIES else "", edits)):
         for path, a in sorted(photos.items(), key=lambda x: not x[0].lower().endswith(".raf")):       # later ones win
-            if not a["isTrashed"]:
+            if not a["isTrashed"] and path.startswith(inside):
                 shot = os.path.splitext(path.removeprefix(inside))[0]
                 top[shot] = a["isFavorite"]
                 if photos is card:
@@ -118,7 +120,7 @@ def keep_deleted():
             photos = {a["originalPath"]: a for a in immich.search(libraryId=library, withDeleted=True)}
             mine = state.setdefault(name, {"photos": [], "skip": []})
             known = set(mine["photos"])
-            gone = sorted(p for p in known - photos.keys() if (folder / p.removeprefix(inside)).is_file())
+            gone = sorted(p for p in known - photos.keys() if (immich.on_disk(p) or folder / p.removeprefix(inside)).is_file())
             if len(gone) > max(20, len(known) // 2):       # a reset or broken Immich, not somebody deleting photos
                 log.warning("%s: %d of %d photos are gone from Immich, too many at once: nothing done", name, len(gone), len(known))
                 continue
@@ -140,7 +142,7 @@ def keep_deleted():
 
 def hidden():
     """Files in the card folder that Immich skips."""
-    return {immich.DEST / p.removeprefix(immich.INSIDE) for p in load().get("Fuji X70", {}).get("skip", [])}
+    return {immich.on_disk(p) for p in load().get("Fuji X70", {}).get("skip", [])}
 
 
 def bring_back(shot):

@@ -9,16 +9,20 @@ and albums go to the card photo first, once that has a thumbnail, then it goes t
 Needs an Immich API key with library.update, asset.read, asset.copy, asset.delete, stack.read and stack.create,
 and for the album album.read, album.create, albumAsset.create and albumAsset.delete.
 """
-import argparse, base64, hashlib, json, logging, sys, time, urllib.error, urllib.request
+import argparse, base64, hashlib, json, logging, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
+
+from offload import RAWS
 
 URL = "http://localhost:2283/api"
 LIBRARY = "2c0b98f5-5b82-4426-bfa0-32d770366f0a"              # "Fuji X70"
 KEY_FILE = Path.home() / ".config/sd-offload/immich-key"
 DEST, INSIDE = Path("/mnt/photos/fuji"), "/mnt/fuji/"         # the same folder, here and inside Immich
+CAMERAS = "/mnt/cameras/"                                     # other cameras (/mnt/photos/cameras), in the same library
 CAMERA = "X70"
 STUDIO = "http://100.107.153.41:8095/api/"                   # Fuji Studio, the photo editor
 ALBUM, ALBUM_FILE = "Fuji X70", Path.home() / ".config/sd-offload/album.json"      # its id, and the photos put in it
+GEOTAG = Path.home() / "photo-locations/geotag.py"
 log = logging.getLogger("offload")
 
 
@@ -41,16 +45,22 @@ def search(**filters):
         page = found["nextPage"]
 
 
+def on_disk(original):
+    """The file on this machine for a path inside Immich, or None if it isn't in a card folder."""
+    for inside, folder in ((INSIDE, DEST), (CAMERAS, DEST.parent / "cameras")):
+        if original.startswith(inside):
+            return folder / original.removeprefix(inside)
+
+
 def card_assets(trashed=False):
-    """Photos Immich knows in the card folder: {file on disk: asset}. `trashed`: also those in its trash."""
-    return {DEST / a["originalPath"].removeprefix(INSIDE): a for a in search(libraryId=LIBRARY, withDeleted=trashed)
-            if a["originalPath"].startswith(INSIDE) and (trashed or not a["isTrashed"])}
+    """Photos Immich knows in the card folders: {file on disk: asset}. `trashed`: also those in its trash."""
+    return {p: a for a in search(libraryId=LIBRARY, withDeleted=trashed) if (p := on_disk(a["originalPath"])) and (trashed or not a["isTrashed"])}
 
 
 def wait_for_scan(limit=300):
     """Wait until every JPG in the folder has a thumbnail in Immich. Whatever it misses is handled next time."""
     import deleted
-    wanted = {p for p in DEST.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg") and not p.name.startswith(".")} - deleted.hidden()
+    wanted = {p for d in (DEST, DEST.parent / "cameras") for p in d.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg") and not p.name.startswith(".")} - deleted.hidden()
     end = time.monotonic() + limit
     # (a photo deleted in Immich is done too)
     while wanted - {p for p, a in card_assets(trashed=True).items() if a["thumbhash"] or a["isTrashed"]} and time.monotonic() < end:
@@ -91,7 +101,7 @@ def stack_raws(dry_run=False):
     stacked = {i for s in api("GET", "/stacks") for i in [s["primaryAssetId"], *(a["id"] for a in s["assets"])]}
     shots = {}
     for path, asset in card_assets().items():
-        kind = {".raf": "raw", ".jpg": "jpg", ".jpeg": "jpg"}.get(path.suffix.lower())
+        kind = "raw" if path.suffix.lower() in RAWS else "jpg" if path.suffix.lower() in (".jpg", ".jpeg") else None
         if kind and asset["id"] not in stacked:               # leave existing stacks as they are
             shots.setdefault(path.with_suffix(""), {})[kind] = asset["id"]
     pairs = [s for s in shots.values() if len(s) == 2]
@@ -153,6 +163,15 @@ def tell_studio(what="refresh", did="Fuji Studio is importing"):
         log.warning("Fuji Studio not told about new photos: %s", e)
 
 
+def set_time_zones():
+    """These cameras don't save a time zone, and without one Immich sorts them hours too early. Also adds locations; cron runs it hourly too."""
+    try:
+        subprocess.run([sys.executable, GEOTAG, "--apply"], check=True, timeout=900, stdout=subprocess.DEVNULL)
+        log.info("time zones and locations are up to date")
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("time zones not set: %s (tried again every hour)", e)
+
+
 def after_copy():
     """Optional: a problem here never fails the copy."""
     import deleted                                        # (it uses this module)
@@ -177,6 +196,7 @@ if __name__ == "__main__":
         if args.scan:
             tell_studio()
             after_copy()
+            set_time_zones()
             # last: a merged photo goes on top of its shots, so Immich must show them first
             tell_studio("brackets", "Fuji Studio is merging new brackets")
         else:

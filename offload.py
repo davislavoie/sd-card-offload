@@ -4,17 +4,22 @@
     offload.py SOURCE [--dest /mnt/photos/fuji]
 
 SOURCE is a mounted card (or any folder with DCIM inside). The card is only ever read.
-Files land in DEST/YYYY/YYYY-MM-DD/. Each copy is read back from disk and compared by
+X70 files land in DEST/YYYY/YYYY-MM-DD/, any other camera's in DEST/../cameras/MODEL/YYYY/YYYY-MM-DD/,
+so they can't be mixed up with X70 shots of the same name and stay out of Fuji Studio. Each copy is read back from disk and compared by
 SHA-256 before it gets its real name, so a half-finished file is never left behind.
 """
 import argparse, fcntl, hashlib, json, logging, os, shutil, struct, sys, tempfile, urllib.request
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
 import notify
 
-EXTENSIONS = {".jpg", ".jpeg", ".raf", ".mov", ".mp4", ".avi"}
+RAWS = {".raf", ".dng", ".nef", ".nrw", ".cr2", ".cr3", ".arw", ".orf", ".rw2", ".pef", ".srw"}
+EXTENSIONS = {".jpg", ".jpeg", ".mpo", ".heic", ".heif", ".hif", ".png", ".tif", ".tiff",
+              ".mov", ".mp4", ".m4v", ".avi", ".mpg", ".3gp", ".mts", ".m2ts"} | RAWS
+CLUTTER = {".thm", ".ctg", ".dat", ".ind", ".log", ".db", ".lrv", ".xmp"}      # what cameras and computers leave beside photos
+CAMERA = "X70"                           # its photos go in DEST
 CHUNK = 4 * 1024 * 1024
 SPARE = 5 * 1024**3                      # always leave this much free on the photo drive
 LED = os.environ.get("OFFLOAD_LED", "/dev/offload-led")
@@ -40,12 +45,12 @@ def led(state):
         os.close(fd)
 
 
-# ---------- date taken ----------
-def _exif_date(tiff):
-    """DateTimeOriginal (or DateTime) from a TIFF/EXIF block."""
+# ---------- date taken and camera ----------
+def _exif(tiff):
+    """(DateTimeOriginal or DateTime, camera model) from a TIFF/EXIF block; None for what is missing."""
     order = {b"II": "<", b"MM": ">"}.get(tiff[:2])
     if not order:
-        return None
+        return None, None
 
     def entries(offset):
         count, = struct.unpack_from(order + "H", tiff, offset)
@@ -54,36 +59,41 @@ def _exif_date(tiff):
             yield tag, n, value
 
     def text(n, offset):
-        return tiff[offset:offset + n].split(b"\0")[0].decode("ascii", "ignore")
+        raw = struct.pack(order + "I", offset) if n <= 4 else tiff[offset:offset + n]      # up to 4 bytes sit in the entry itself
+        return raw.split(b"\0")[0].decode("ascii", "ignore")
 
     first, = struct.unpack_from(order + "I", tiff, 4)
-    fallback = exif = None
+    fallback = exif = model = None
     for tag, n, value in entries(first):
         if tag == 0x0132:
             fallback = text(n, value)
+        elif tag == 0x0110:
+            model = text(n, value).strip() or None
         elif tag == 0x8769:
             exif = value
-    if exif:
-        for tag, n, value in entries(exif):
+    try:
+        for tag, n, value in entries(exif) if exif else ():
             if tag == 0x9003:
-                return text(n, value) or fallback
-    return fallback
+                return text(n, value) or fallback, model
+    except struct.error:
+        pass                                              # damaged further on: keep what was found
+    return fallback, model
 
 
-def _jpeg_date(data):
+def _jpeg_exif(data):
     pos = 2
     while data[:2] == b"\xff\xd8" and pos + 4 <= len(data) and data[pos] == 0xFF:
         marker, size = data[pos + 1], int.from_bytes(data[pos + 2:pos + 4], "big")
         if marker == 0xE1 and data[pos + 4:pos + 10] == b"Exif\0\0":
-            return _exif_date(data[pos + 10:pos + 2 + size])
+            return _exif(data[pos + 10:pos + 2 + size])
         if marker == 0xDA:
             break
         pos += 2 + size
-    return None
+    return None, None
 
 
-def date_taken(path):
-    """The EXIF date, else the file's own date."""
+def read_exif(path):
+    """(date text, camera model) of a JPG, RAF or TIFF-like RAW; None for what isn't there."""
     try:
         with open(path, "rb") as f:
             head = f.read(16)
@@ -92,12 +102,26 @@ def date_taken(path):
                 f.seek(84)
                 start = int.from_bytes(f.read(4), "big")
             f.seek(start)
-            found = _jpeg_date(f.read(HEAD))
-        if found:
-            return datetime.strptime(found.strip(), "%Y:%m:%d %H:%M:%S")
-    except (struct.error, ValueError):
-        pass                                              # damaged or missing EXIF
+            data = f.read(HEAD)
+        return _jpeg_exif(data) if data[:2] == b"\xff\xd8" else _exif(data)
+    except struct.error:
+        return None, None                                 # damaged
+
+
+def date_taken(path):
+    """The EXIF date, else the file's own date."""
+    try:
+        return datetime.strptime((read_exif(path)[0] or "").strip(), "%Y:%m:%d %H:%M:%S")
+    except ValueError:
+        pass                                              # missing, or a clock that was never set
     return datetime.fromtimestamp(path.stat().st_mtime)
+
+
+def folder_for(model, dest):
+    if model == CAMERA:
+        return dest
+    name = "".join(c if c.isalnum() or c in " -_()" else "_" for c in model or "").strip()
+    return dest.parent / "cameras" / (name or "Unknown camera")
 
 
 # ---------- stars given on the camera ----------
@@ -193,14 +217,34 @@ def copy_verified(src, dst):
 
 
 def find_shots(source):
-    """Group files by shot, so DSCF0001.JPG and DSCF0001.RAF stay together."""
+    """Group files by shot, so DSCF0001.JPG and DSCF0001.RAF stay together. Also counts files of a kind we don't know."""
     root = next((p for p in source.iterdir() if p.is_dir() and p.name.upper() == "DCIM"), None)
-    shots = defaultdict(list)
+    shots, strange = defaultdict(list), Counter()
     if root:
         for p in sorted(root.rglob("*")):
-            if p.suffix.lower() in EXTENSIONS and not p.name.startswith(".") and p.is_file():
+            if p.name.startswith(".") or not p.is_file():
+                continue
+            if p.suffix.lower() in EXTENSIONS:
                 shots[(p.parent, p.stem)].append(p)
-    return root, shots
+            elif p.suffix.lower() not in CLUTTER:
+                strange[p.suffix.lower() or p.name] += 1
+    return root, shots, strange
+
+
+def models(shots):
+    """The camera of each shot. Videos and damaged photos often don't say: those go with most of the card."""
+    found = {}
+    for key, files in shots.items():
+        for p in files:
+            try:
+                model = read_exif(p)[1]
+            except OSError:
+                continue                                  # unreadable: the copy will report it
+            if model:
+                found[key] = model
+                break
+    usual = Counter(found.values()).most_common(1)
+    return {key: found.get(key, usual[0][0] if usual else None) for key in shots}
 
 
 def plan(files, dest):
@@ -218,7 +262,7 @@ def plan(files, dest):
 
 
 def offload(source, dest):
-    root, shots = find_shots(source)
+    root, shots, strange = find_shots(source)
     if root is None:
         log.info("No DCIM folder: not a camera card, leaving it alone")
         led("IDLE")
@@ -227,9 +271,11 @@ def offload(source, dest):
     notify.send("SD card copying", f"{sum(map(len, shots.values()))} files on the card. Transfer in progress.")
     copied = skipped = size = 0
     errors, stars = [], {}
-    for files in shots.values():
+    camera = models(shots)
+    for key, files in shots.items():
         try:
-            todo, have, place = plan(files, dest)
+            home = folder_for(camera[key], dest)
+            todo, have, place = plan(files, home)
             skipped += len(have)
             for src, dst in todo:
                 n = src.stat().st_size
@@ -237,20 +283,24 @@ def offload(source, dest):
                     raise SystemExit("The photo drive is full")
                 copy_verified(src, dst)
                 copied, size = copied + 1, size + n
-                log.info("copied %s -> %s", src.name, dst.relative_to(dest))
+                log.info("copied %s -> %s", src.name, dst.relative_to(home))
             rated = [r[1] for r in map(find_rating, files) if r]
-            if rated:
+            if rated and home == dest:                    # (the editor only has X70 shots)
                 stars[str(place.relative_to(dest))] = max(rated)
         except OSError as e:
             errors.append(str(e))
             log.error("%s", e)
             if not root.exists():
                 raise SystemExit("The card was removed before the copy finished") from e
+    log.info("cameras on the card: %s", dict(Counter(map(str, camera.values()))))
     log.info("%d copied (%.1f GB), %d already there, %d failed", copied, size / 1e9, skipped, len(errors))
     if stars:
         send_ratings(stars)
     led("ERROR" if errors else "DONE")
     counts = f"{copied} copied, {skipped} already there"
+    if strange:
+        log.warning("not copied, unknown kinds of file: %s", dict(strange))
+        counts += f", {sum(strange.values())} files of an unknown kind NOT copied ({', '.join(sorted(strange)[:4])})"
     if errors:
         notify.send("SD card failed", f"{len(errors)} photos failed, {counts}. Take the card out and put it back in.", True)
     else:

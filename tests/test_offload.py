@@ -9,11 +9,13 @@ import notify
 import offload
 
 
-def jpeg(date="2026:12:15 17:30:00", body=b"pixels"):
-    text = date.encode() + b"\0"
-    ifd0 = struct.pack("<HHHIII", 1, 0x8769, 4, 1, 26, 0)            # points at the EXIF block
-    exif = struct.pack("<HHHIII", 1, 0x9003, 2, len(text), 44, 0)
-    tiff = b"II*\0" + struct.pack("<I", 8) + ifd0 + exif + text
+def jpeg(date="2026:12:15 17:30:00", body=b"pixels", model="X70"):
+    text, name = date.encode() + b"\0", model.encode() + b"\0"
+    short = len(name) <= 4                                           # then it sits in the entry itself, as "X70" does
+    ifd0 = struct.pack("<HHHI", 2, 0x0110, 2, len(name)) + (name.ljust(4, b"\0") if short else struct.pack("<I", 56 + len(text)))
+    ifd0 += struct.pack("<HHIII", 0x8769, 4, 1, 38, 0)               # points at the EXIF block
+    exif = struct.pack("<HHHIII", 1, 0x9003, 2, len(text), 56, 0)
+    tiff = b"II*\0" + struct.pack("<I", 8) + ifd0 + exif + text + name
     app1 = b"Exif\0\0" + tiff
     return b"\xff\xd8\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1 + b"\xff\xda\0\2" + body
 
@@ -95,8 +97,43 @@ class Offload(unittest.TestCase):
         self.assertEqual(self.files(), ["2025/2025-01-02/DSCF0002.RAF"])
 
     def test_no_exif_falls_back_to_file_date(self):
-        self.put("DSCF0003.MOV", b"movie"); self.put("DSCF0004.JPG", b"\xff\xd8broken"); self.assertEqual(self.run_it(), 0)
-        self.assertEqual({f.split("/")[1] for f in self.files()}, {"2023-11-14"})
+        self.put("DSCF0002.JPG", jpeg()); self.put("DSCF0003.MOV", b"movie"); self.put("DSCF0004.JPG", b"\xff\xd8broken")
+        self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.files(), ["2023/2023-11-14/DSCF0003.MOV", "2023/2023-11-14/DSCF0004.JPG", "2026/2026-12-15/DSCF0002.JPG"])
+
+    def others(self):
+        d = self.dest.parent / "cameras"
+        return sorted(str(p.relative_to(d)) for p in d.rglob("*") if p.is_file())
+
+    def test_another_camera_gets_its_own_folder(self):
+        self.put("DSCF0001.RAF", raf()); self.run_it()                # an X70 shot of the same name and day
+        self.dcim.joinpath("DSCF0001.RAF").unlink()
+        sent = []
+        p = mock.patch.object(offload, "send_ratings", sent.append); p.start(); self.addCleanup(p.stop)
+        self.put("DSCF0001.JPG", jpeg(model="FinePix J10  ")); self.put("DSCF0002.AVI", b"RIFF movie")
+        self.put("DSCF0003.JPG", jpeg(model="FinePix J10", date="0000:00:00 00:00:00"))
+        self.put("DSCF0004.JPG", jpeg(model="FinePix J10", body=rated(3)))
+        for _ in range(2):
+            self.assertEqual(self.run_it(), 0)
+            self.assertEqual(self.files(), ["2026/2026-12-15/DSCF0001.RAF"])
+            self.assertEqual(self.others(), ["FinePix J10/2023/2023-11-14/DSCF0002.AVI", "FinePix J10/2023/2023-11-14/DSCF0003.JPG",
+                                             "FinePix J10/2026/2026-12-15/DSCF0001.JPG", "FinePix J10/2026/2026-12-15/DSCF0004.JPG"])
+        self.assertEqual(sent, [])                                    # the editor hears nothing
+
+    def test_odd_camera_names_stay_inside_the_folder(self):
+        self.put("A.JPG", jpeg(model="../../x/y")); self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.others(), ["______x_y/2026/2026-12-15/A.JPG"])
+
+    def test_no_camera_name_at_all(self):
+        self.put("A.PNG", b"\x89PNG"); self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.others(), ["Unknown camera/2023/2023-11-14/A.PNG"])
+
+    def test_unknown_kinds_of_file_are_mentioned(self):
+        said = []
+        self.put("A.JPG", jpeg()); self.put("A.THM", b"x"); self.put("B.XYZ", b"x")
+        with mock.patch.object(notify, "send", lambda *a: said.append(a[1])):
+            self.assertEqual(self.run_it(), 0)
+        self.assertIn("1 files of an unknown kind NOT copied (.xyz)", said[-1])
 
     def test_second_run_copies_nothing(self):
         self.put("DSCF0001.JPG", jpeg()); self.run_it()
@@ -312,6 +349,21 @@ class Deleted(unittest.TestCase):
             deleted.bring_back("DSCF1")
         self.assertEqual(len(self.shown()), 4)
         self.assertEqual(self.skip, ["**/*.part"])
+
+    def test_other_cameras_too_but_not_in_the_editor(self):
+        with tempfile.TemporaryDirectory() as d:
+            fuji, other = Path(d, "fuji"), Path(d, "cameras/J10"); other.mkdir(parents=True); fuji.mkdir()
+            (other / "DSCF9.JPG").write_bytes(b"x")
+            inside = immich.CAMERAS + "J10/DSCF9.JPG"
+            photo = {"id": "j", "originalPath": inside, "isTrashed": False, "isFavorite": True, "localDateTime": "2026-12-06T11:00:00.000Z"}
+            with mock.patch.object(immich, "DEST", fuji):
+                self.db[inside] = photo; deleted.keep_deleted()
+                self.assertEqual(self.loved[-1], [])
+                photo["isTrashed"] = True; deleted.keep_deleted()
+                self.assertEqual(self.told[-1], [])
+                del self.db[inside]; deleted.keep_deleted()               # its trash was emptied
+                self.assertIn(inside, self.skip); self.assertEqual(self.told[-1], [])
+                self.assertEqual(deleted.hidden(), {other / "DSCF9.JPG"})
 
     def test_hearts(self):
         self.db[immich.INSIDE + "DSCF2.JPG"]["isFavorite"] = True; deleted.keep_deleted()

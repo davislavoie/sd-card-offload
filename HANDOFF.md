@@ -1,6 +1,6 @@
 # SD card offload: handoff
 
-Last updated 2026-12-22. `README.md` says what each file does. The photo editor and the whole pipeline are described in
+Last updated 2026-12-26. `README.md` says what each file does. The photo editor and the whole pipeline are described in
 `apps/studio-server/HANDOFF.md` of the local LightCraft clone.
 
 ## State
@@ -12,6 +12,18 @@ Immich's trash → each RAW under its JPG → the editor imports the photos → 
 - Python changes work at once (the services run from this folder). Changes in `system/` need `sudo bash install.sh`.
 - Card readers can lose contact as the card slides in: the first run fails after seconds and a second one starts by itself.
 - Tests: `python3 -m unittest discover -s tests`. They never touch the real Immich or send notifications.
+
+## Other cameras (26 Dec 2026)
+Any camera but the X70 (by the model in the photo's EXIF) goes to `/mnt/photos/cameras/MODEL/YYYY/YYYY-MM-DD/`, so same-named files can't mix with X70
+shots and Fuji Studio doesn't import them. Videos and photos without a model go with most of the card; none at all: `Unknown camera`.
+Immich mounts it as `/mnt/cameras`, a second import path of the "Fuji X70" library (`~/Documents/immich/compose.yml`). The nightly backup includes it.
+Unknown kinds of file are named in the "done" notification. Tried with a made-up FinePix J10 card (JPG + AVI), not yet with the real one.
+
+## Time zones (26 Dec 2026)
+The X70 and FinePix J10 save no time zone; Immich then took their clock for UTC and sorted them 5 hours early among located and iPhone photos.
+`~/photo-locations/geotag.py --apply` (after each card, and hourly by cron) now labels them New York, with a small `.xmp` beside each file; the time
+shown stays the same, and a location found later replaces a time-only `.xmp`. The J10's clock was wrong (2007): its first 19 photos (DSCF1219-1237)
+were moved by 7295 days 16:02, in Immich and `.xmp` only. The files and their 2007 folders are unchanged, so the card isn't copied twice.
 
 ## Photos deleted in Immich (`deleted.py`)
 Immich can't delete the originals, so its next scan used to add them again. Now, every 10 minutes (user timer `immich-deleted`) and before

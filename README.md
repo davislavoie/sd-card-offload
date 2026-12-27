@@ -2,7 +2,7 @@
 
 Put the Fujifilm X70's SD card in the NUC's reader. Photos are copied to the photo drive, checked, sorted by date, and show up in Immich.
 
-- `offload.py`: copies JPG, RAF and video from `DCIM` to `/mnt/photos/fuji/YYYY/YYYY-MM-DD/`. Every copy is read back and compared before it gets its real name. Photos already copied are skipped. **The card is mounted read-only and never erased**: format it in the camera once the light is green.
+- `offload.py`: copies JPG, RAF and video from `DCIM` to `/mnt/photos/fuji/YYYY/YYYY-MM-DD/`. Other cameras go to `/mnt/photos/cameras/MODEL/`. Every copy is read back and compared before it gets its real name. Photos already copied are skipped. **The card is mounted read-only and never erased**: format it in the camera once the light is green.
 - `system/`: starts the copy when a card goes in (udev + systemd).
 - `notify.py`: phone notifications (copying, done, failed) through the ntfy app. Put a long random topic name in `~/.config/sd-offload/ntfy-topic` and subscribe to it in the app. `python3 notify.py` sends a test.
 - `pico/`: status light on a Raspberry Pi Pico. Yellow = copying, green = done, red = error, off = idle. Optional, and not tested on hardware yet.
