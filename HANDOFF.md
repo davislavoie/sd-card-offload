@@ -24,6 +24,7 @@ The X70 and FinePix J10 save no time zone; Immich then took their clock for UTC 
 `~/photo-locations/geotag.py --apply` (after each card, and hourly by cron) now labels them New York, with a small `.xmp` beside each file; the time
 shown stays the same, and a location found later replaces a time-only `.xmp`. The J10's clock was wrong (2007): its first 19 photos (DSCF1219-1237)
 were moved by 7295 days 16:02, in Immich and `.xmp` only. The files and their 2007 folders are unchanged, so the card isn't copied twice.
+X70 videos (30 Dec): the MOV labels the camera's clock as UTC, so they were skipped until `geotag.py` learned to ignore that label on card videos.
 
 ## Photos deleted in Immich (`deleted.py`)
 Immich can't delete the originals, so its next scan used to add them again. Now, every 10 minutes (user timer `immich-deleted`) and before
