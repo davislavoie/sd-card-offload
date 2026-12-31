@@ -3,5 +3,5 @@ Description=Have Immich scan new camera photos, then trash identical phone copie
 
 [Service]
 Type=oneshot
-User=dlavoie
-ExecStart=/usr/bin/python3 /home/dlavoie/Documents/sd-card-offload/immich.py --scan
+User=@USER@
+ExecStart=/usr/bin/python3 "@DIR@/immich.py" --scan

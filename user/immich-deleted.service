@@ -3,4 +3,4 @@ Description=Keep photos deleted in Immich deleted
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 %h/Documents/sd-card-offload/deleted.py
+ExecStart=/usr/bin/python3 "@DIR@/deleted.py"

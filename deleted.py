@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
 """Keep photos deleted in Immich deleted, and tell the editor about them and about hearts.
 
-    deleted.py                          run by a timer every 10 minutes, and before each scan after a card
+    deleted.py                          run by a timer every 10 minutes, and before each scan after a card (user/install.sh)
     deleted.py --bring-back DSCF1440    let Immich show a photo again whose trash was emptied
 
 Immich may only read the photo folders, so deleting there never deletes the file, and the next scan would add it again.
 - A JPG in the trash takes its RAW along, which would show up in its place. Restoring the JPG restores the RAW.
 - A photo gone from the trash too goes on the library's list of files to skip (its exclusion patterns).
-- Fuji Studio is told, and moves these photos to its Recently Deleted (and back).
+- The Fuji Studio editor, if you use it, is told, and moves these photos to its Recently Deleted (and back).
 - A heart in Immich is a star in Fuji Studio.
-- The album "Fuji X70" is kept up to date (immich.fill_album).
+- The album, if you set one, is kept up to date (immich.fill_album).
 The files themselves are never touched. Until the trash is emptied, everything can be restored in Immich as usual.
 """
 import argparse, fcntl, json, logging, os, re, sys, urllib.request
 from pathlib import Path
 
 import immich
+from config import SETTINGS
 
 STATE = Path.home() / ".config/sd-offload/immich-photos.json"      # what Immich had last time, to see what went
-LIBRARIES = {"Fuji X70": (immich.LIBRARY, immich.DEST, immich.INSIDE),
-             "Edits": ("d3f7ad62-a0be-474b-bfc0-731f0effcfd0", Path("/mnt/photos/edits"), "/mnt/edits/")}
+CARDS = SETTINGS["immich.library_name"]
+LIBRARIES = {CARDS: (immich.LIBRARY, immich.DEST, immich.INSIDE)}      # by their names in Immich
+if SETTINGS["extras.edits_library"]:
+    LIBRARIES["Edits"] = (SETTINGS["extras.edits_library"], Path(SETTINGS["extras.edits_dir"]), SETTINGS["extras.edits_inside"])
 log = logging.getLogger("offload")
 
 
@@ -71,7 +74,7 @@ def trash_raws(photos, state):
 
 def tell_studio(photos, skip):
     """Which shots are deleted: by their JPG, or by the RAW where that is all there is. Optional: the next run says it again."""
-    # (only the X70's: it doesn't have other cameras)
+    # (only the main camera's: it doesn't have other cameras)
     photos, skip = {p: a for p, a in photos.items() if p.startswith(immich.INSIDE)}, [p for p in skip if p.startswith(immich.INSIDE)]
     # (offline: the file is missing, say with the drive unplugged; nobody deleted that)
     gone = {p for p, a in photos.items() if a["isTrashed"] and not a.get("isOffline")} | set(skip)
@@ -84,6 +87,8 @@ def tell_studio(photos, skip):
 
 
 def post(what, shots):
+    if not immich.STUDIO:
+        return
     try:
         body = json.dumps({"shots": shots}).encode()
         with urllib.request.urlopen(urllib.request.Request(immich.STUDIO + what, body, method="POST"), timeout=15):
@@ -135,14 +140,14 @@ def keep_deleted():
             save(state)
             if library == immich.LIBRARY:
                 tell_studio(photos, mine["skip"])
-        if len(seen) == len(LIBRARIES) and seen["Fuji X70"]:
+        if immich.STUDIO and len(seen) == len(LIBRARIES) and seen[CARDS]:
             phone = [a for a in immich.search(model=immich.CAMERA, isFavorite=True) if not a.get("libraryId") and not a["isTrashed"]]
-            post("hearts", hearts(seen["Fuji X70"], seen.get("Edits", {}), phone))
+            post("hearts", hearts(seen[CARDS], seen.get("Edits", {}), phone))
 
 
 def hidden():
     """Files in the card folder that Immich skips."""
-    return {immich.on_disk(p) for p in load().get("Fuji X70", {}).get("skip", [])}
+    return {immich.on_disk(p) for p in load().get(CARDS, {}).get("skip", [])}
 
 
 def bring_back(shot):
@@ -165,6 +170,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--bring-back", metavar="SHOT")
     args = ap.parse_args()
+    if not immich.LIBRARY:
+        sys.exit("Fill in [immich] in config.toml first")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
         if args.bring_back:

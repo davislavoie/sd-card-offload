@@ -3,6 +3,23 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+CONFIG = tempfile.NamedTemporaryFile("w", suffix=".toml")        # never the real settings
+CONFIG.write("""[photos]
+dest = "/nonexistent/fuji"
+camera = "X70"
+[immich]
+library = "lib"
+library_name = "Fuji X70"
+inside = "/mnt/fuji/"
+cameras_inside = "/mnt/cameras/"
+trash_phone_copies = true
+album = "Fuji X70"
+[extras]
+studio = "http://127.0.0.1:9/api/"
+"""); CONFIG.flush()
+os.environ["SD_OFFLOAD_CONFIG"] = CONFIG.name
+
+import config
 import deleted
 import immich
 import notify
@@ -395,6 +412,43 @@ class Deleted(unittest.TestCase):
             (self.dir / f"DSCF9{i}.JPG").write_bytes(b"x")
         self.scan(); deleted.keep_deleted(); self.db = {}; deleted.keep_deleted(); self.scan()
         self.assertEqual(len(self.shown()), 34)
+
+
+class Config(unittest.TestCase):
+    def load(self, text):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "c.toml").write_text(text)
+            return config.load(Path(d) / "c.toml")
+
+    def test_example_only_copies(self):
+        s = config.load(Path(config.__file__).with_name("config.example.toml"))
+        self.assertEqual((s["photos.camera"], s["immich.library"], s["immich.trash_phone_copies"], s["immich.album"], s["extras.studio"]), ("X70", "", False, "", ""))
+
+    def test_slashes_and_home(self):
+        s = self.load('[photos]\ndest = "~/p"\ncamera = "X"\n[immich]\ninside = "/a"\nurl = "http://h/api/"')
+        self.assertEqual((s["photos.dest"], s["immich.inside"], s["immich.url"]), (os.path.expanduser("~/p"), "/a/", "http://h/api"))
+
+    def test_mistakes_are_named(self):
+        ok = '[photos]\ndest = "/p"\ncamera = "X"\n'
+        for text, word in (("", "photos.dest"), (ok + 'cam = "Y"', "photos.cam"), (ok + "[immich]\nalbum = true", "immich.album"), ("dest = 1", "dest"),
+                           (ok + '[immich]\nlibrary = "x"', "library_name"), ('[photos]\ndest = "p"\ncamera = "X"', "full path"), ("[photos", "c.toml")):
+            with self.subTest(text), self.assertRaisesRegex(ValueError, word):
+                self.load(text)
+        with self.assertRaisesRegex(ValueError, "config.example.toml"):
+            config.load("/nonexistent/c.toml")
+
+
+class OnlyCopying(unittest.TestCase):
+    """Without the optional parts nothing is sent anywhere."""
+    def test_nothing_is_called(self):
+        with mock.patch.multiple(immich, LIBRARY="", STUDIO="", GEOTAG="", ALBUM="", TRASH_COPIES=False), \
+             mock.patch("urllib.request.urlopen") as web, mock.patch.object(immich.subprocess, "run") as ran:
+            immich.after_copy(); immich.tell_studio(); immich.set_time_zones(); immich.clean_up(); immich.fill_album(); deleted.post("deleted", [])
+        web.assert_not_called(); ran.assert_not_called()
+
+    def test_other_cameras_not_in_immich(self):
+        with mock.patch.object(immich, "CAMERAS", ""):
+            self.assertIsNone(immich.on_disk("/data/upload/IMG_1.JPG"))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # SD card offload: handoff
 
-Last updated 2026-12-26. `README.md` says what each file does. The photo editor and the whole pipeline are described in
+Last updated 2026-12-30. `README.md` says what each file does. The photo editor and the whole pipeline are described in
 `apps/studio-server/HANDOFF.md` of the local LightCraft clone.
 
 ## State
@@ -12,6 +12,11 @@ Immich's trash → each RAW under its JPG → the editor imports the photos → 
 - Python changes work at once (the services run from this folder). Changes in `system/` need `sudo bash install.sh`.
 - Card readers can lose contact as the card slides in: the first run fails after seconds and a second one starts by itself.
 - Tests: `python3 -m unittest discover -s tests`. They never touch the real Immich or send notifications.
+
+## Settings (30 Dec 2026)
+Everything personal (folders, Immich IDs, Fuji Studio, geotag.py) is in `~/.config/sd-offload/config.toml`, read by `config.py`; `config.example.toml` explains
+each one. **Without that file nothing runs**, so restore it with the keys. `system/` and `user/` are templates (`@DIR@` and so on) that the two `install.sh` fill in.
+The NUC's installed units are from before this and do the same thing. `geotag.py` is not in this repo. Album, trashing phone copies and Immich are off unless set.
 
 ## Other cameras (26 Dec 2026)
 Any camera but the X70 (by the model in the photo's EXIF) goes to `/mnt/photos/cameras/MODEL/YYYY/YYYY-MM-DD/`, so same-named files can't mix with X70
@@ -41,7 +46,7 @@ has its id and what we put in. Photos taken out by hand stay out; a deleted albu
 The key has `albumAsset.create` and `albumAsset.delete` (both tried on the real album 23 Dec); without them the album is never updated (403 in the journal).
 If the edit on top of a stack is trashed in Immich, the whole shot vanishes from the timeline and the album until the edit is restored (DSCF1390, restored 24 Dec).
 
-Install the timer: `cp user/* ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now immich-deleted.timer`
+Install the timer: `bash user/install.sh`
 
 ## How to set up and change it
     sudo bash install.sh                        # once, and after changes in system/: udev rule and services

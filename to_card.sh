@@ -1,12 +1,17 @@
 #!/bin/bash
-# Put X70 photos from the photo drive back on the card in the NUC's reader, for the camera's own RAW Conversion:
+# Put Fujifilm photos from the photo drive back on the card in the NUC's reader, for the camera's own RAW Conversion:
 #   sudo bash to_card.sh DSCF1360 DSCF0975
 # Only adds files: nothing on the card is overwritten or deleted. Each copy is read back from the card and compared.
+# It finds the card in the author's reader (system/99-sd-offload.rules). With another reader, name the card's partition (see lsblk):
+#   sudo CARD=/dev/sdX1 bash to_card.sh DSCF1360
 # TO_CARD_DIR=/some/folder uses a folder instead of the card (for tests, without sudo).
 set -euo pipefail
-PHOTOS=/mnt/photos/fuji
 stop() { echo "STOPPED: $*" >&2; exit 1; }
 [ $# -gt 0 ] || stop "name the photos, such as DSCF1360"
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+as_user=(); [ -z "${SUDO_USER:-}" ] || as_user=(sudo -u "$SUDO_USER" -H)      # the settings are in your home folder, not root's
+PHOTOS=$("${as_user[@]}" python3 "$here/config.py" photos.dest) || stop "the settings aren't right"
 
 files=()
 for shot in "$@"; do
@@ -20,7 +25,12 @@ done
 card=${TO_CARD_DIR:-}; dev=
 if [ -z "$card" ]; then
   [ "$(id -u)" = 0 ] || stop "run it with sudo"
-  shopt -s nullglob; found=(/dev/sd-reader-slot[01]-part1); shopt -u nullglob
+  if [ -n "${CARD:-}" ]; then
+    [ -b "$CARD" ] && [ "$(lsblk -dno RM "$CARD" | tr -d ' ')" = 1 ] || stop "$CARD isn't a removable card"
+    found=("$CARD")
+  else
+    shopt -s nullglob; found=(/dev/sd-reader-slot[01]-part1); shopt -u nullglob
+  fi
   [ ${#found[@]} = 1 ] || stop "found ${#found[@]} cards in the reader, need exactly one"
   dev=$(readlink -f "${found[0]}")
   echo "Waiting for the import of this card to finish..."
@@ -34,9 +44,9 @@ if [ -z "$card" ]; then
   [ -w "$card" ] || stop "the card is read-only: is its lock switch on?"
 fi
 
-[ -d "$card/DCIM" ] || stop "no DCIM folder: take one photo with the X70 first, then try again"
+[ -d "$card/DCIM" ] || stop "no DCIM folder: take one photo with the camera first, then try again"
 folder=$(find "$card/DCIM" -mindepth 1 -maxdepth 1 -type d -name '[1-9][0-9][0-9]_FUJI' | sort | tail -1)
-[ -n "$folder" ] || stop "no X70 folder on the card: take one photo with the X70 first, then try again"
+[ -n "$folder" ] || stop "no Fujifilm folder on the card: take one photo with the camera first, then try again"
 need=$(du -cb "${files[@]}" | tail -1 | cut -f1)
 [ "$(df --output=avail -B1 "$folder" | tail -1)" -gt $((need + 50000000)) ] || stop "not enough room on the card"
 for f in "${files[@]}"; do          # check them all before copying any

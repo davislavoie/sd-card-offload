@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Copy photos from a camera card to the photo drive, checked and sorted by date.
 
-    offload.py SOURCE [--dest /mnt/photos/fuji]
+    offload.py SOURCE [--dest FOLDER]
 
 SOURCE is a mounted card (or any folder with DCIM inside). The card is only ever read.
-X70 files land in DEST/YYYY/YYYY-MM-DD/, any other camera's in DEST/../cameras/MODEL/YYYY/YYYY-MM-DD/,
-so they can't be mixed up with X70 shots of the same name and stay out of Fuji Studio. Each copy is read back from disk and compared by
+Files from your main camera land in DEST/YYYY/YYYY-MM-DD/, any other camera's in DEST/../cameras/MODEL/YYYY/YYYY-MM-DD/,
+so shots with the same name can't be mixed up. The settings are in config.toml (see config.example.toml). Each copy is read back from disk and compared by
 SHA-256 before it gets its real name, so a half-finished file is never left behind.
 """
 import argparse, fcntl, hashlib, json, logging, os, shutil, struct, sys, tempfile, urllib.request
@@ -14,17 +14,18 @@ from datetime import datetime
 from pathlib import Path
 
 import notify
+from config import SETTINGS
 
 RAWS = {".raf", ".dng", ".nef", ".nrw", ".cr2", ".cr3", ".arw", ".orf", ".rw2", ".pef", ".srw"}
 EXTENSIONS = {".jpg", ".jpeg", ".mpo", ".heic", ".heif", ".hif", ".png", ".tif", ".tiff",
               ".mov", ".mp4", ".m4v", ".avi", ".mpg", ".3gp", ".mts", ".m2ts"} | RAWS
 CLUTTER = {".thm", ".ctg", ".dat", ".ind", ".log", ".db", ".lrv", ".xmp"}      # what cameras and computers leave beside photos
-CAMERA = "X70"                           # its photos go in DEST
+CAMERA = SETTINGS["photos.camera"]       # its photos go in DEST
 CHUNK = 4 * 1024 * 1024
 SPARE = 5 * 1024**3                      # always leave this much free on the photo drive
 LED = os.environ.get("OFFLOAD_LED", "/dev/offload-led")
-DEST = Path("/mnt/photos/fuji")
-STUDIO = "http://100.107.153.41:8095/api/"                   # Fuji Studio, the photo editor
+DEST = Path(SETTINGS["photos.dest"])
+STUDIO = SETTINGS["extras.studio"]       # Fuji Studio, the photo editor; "" without it
 HEAD = 256 * 1024                        # a photo's EXIF is within this much of its start
 log = logging.getLogger("offload")
 
@@ -285,7 +286,7 @@ def offload(source, dest):
                 copied, size = copied + 1, size + n
                 log.info("copied %s -> %s", src.name, dst.relative_to(home))
             rated = [r[1] for r in map(find_rating, files) if r]
-            if rated and home == dest:                    # (the editor only has X70 shots)
+            if rated and home == dest:                    # (the editor only has the main camera's shots)
                 stars[str(place.relative_to(dest))] = max(rated)
         except OSError as e:
             errors.append(str(e))
@@ -294,7 +295,7 @@ def offload(source, dest):
                 raise SystemExit("The card was removed before the copy finished") from e
     log.info("cameras on the card: %s", dict(Counter(map(str, camera.values()))))
     log.info("%d copied (%.1f GB), %d already there, %d failed", copied, size / 1e9, skipped, len(errors))
-    if stars:
+    if stars and STUDIO:
         send_ratings(stars)
     led("ERROR" if errors else "DONE")
     counts = f"{copied} copied, {skipped} already there"

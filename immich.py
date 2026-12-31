@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """After a copy: have Immich scan the photo folder, trash phone copies of the same photos, and
-group each RAW under its JPG.
+group each RAW under its JPG. Does nothing unless [immich] is filled in in config.toml.
 
     immich.py [--dry-run | --scan]
 
-Only a phone upload that is exactly the same file (SHA-1) as a card photo is touched. Its heart
+Phone copies are only touched with trash_phone_copies = true. Only a phone upload that is exactly the same file (SHA-1) as a card photo is touched. Its heart
 and albums go to the card photo first, once that has a thumbnail, then it goes to Immich's trash, never straight to deletion.
 Needs an Immich API key with library.update, asset.read, asset.copy, asset.delete, stack.read and stack.create,
 and for the album album.read, album.create, albumAsset.create and albumAsset.delete.
@@ -12,17 +12,19 @@ and for the album album.read, album.create, albumAsset.create and albumAsset.del
 import argparse, base64, hashlib, json, logging, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
+from config import SETTINGS
 from offload import RAWS
 
-URL = "http://localhost:2283/api"
-LIBRARY = "2c0b98f5-5b82-4426-bfa0-32d770366f0a"              # "Fuji X70"
+URL = SETTINGS["immich.url"]
+LIBRARY = SETTINGS["immich.library"]                          # "" without Immich
 KEY_FILE = Path.home() / ".config/sd-offload/immich-key"
-DEST, INSIDE = Path("/mnt/photos/fuji"), "/mnt/fuji/"         # the same folder, here and inside Immich
-CAMERAS = "/mnt/cameras/"                                     # other cameras (/mnt/photos/cameras), in the same library
-CAMERA = "X70"
-STUDIO = "http://100.107.153.41:8095/api/"                   # Fuji Studio, the photo editor
-ALBUM, ALBUM_FILE = "Fuji X70", Path.home() / ".config/sd-offload/album.json"      # its id, and the photos put in it
-GEOTAG = Path.home() / "photo-locations/geotag.py"
+DEST, INSIDE = Path(SETTINGS["photos.dest"]), SETTINGS["immich.inside"]         # the same folder, here and inside Immich
+CAMERAS = SETTINGS["immich.cameras_inside"]                   # other cameras, in the same library; "" if Immich doesn't show them
+CAMERA = SETTINGS["photos.camera"]
+TRASH_COPIES = SETTINGS["immich.trash_phone_copies"]
+STUDIO = SETTINGS["extras.studio"]                            # Fuji Studio, the photo editor; "" without it
+ALBUM, ALBUM_FILE = SETTINGS["immich.album"], Path.home() / ".config/sd-offload/album.json"      # its id, and the photos put in it
+GEOTAG = SETTINGS["extras.geotag"]
 log = logging.getLogger("offload")
 
 
@@ -48,7 +50,7 @@ def search(**filters):
 def on_disk(original):
     """The file on this machine for a path inside Immich, or None if it isn't in a card folder."""
     for inside, folder in ((INSIDE, DEST), (CAMERAS, DEST.parent / "cameras")):
-        if original.startswith(inside):
+        if inside and original.startswith(inside):
             return folder / original.removeprefix(inside)
 
 
@@ -60,7 +62,7 @@ def card_assets(trashed=False):
 def wait_for_scan(limit=300):
     """Wait until every JPG in the folder has a thumbnail in Immich. Whatever it misses is handled next time."""
     import deleted
-    wanted = {p for d in (DEST, DEST.parent / "cameras") for p in d.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg") and not p.name.startswith(".")} - deleted.hidden()
+    wanted = {p for d in (DEST, *([DEST.parent / "cameras"] if CAMERAS else [])) for p in d.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg") and not p.name.startswith(".")} - deleted.hidden()
     end = time.monotonic() + limit
     # (a photo deleted in Immich is done too)
     while wanted - {p for p, a in card_assets(trashed=True).items() if a["thumbhash"] or a["isTrashed"]} and time.monotonic() < end:
@@ -79,6 +81,8 @@ def matches():
 
 
 def clean_up(dry_run=False):
+    if not TRASH_COPIES:
+        return
     pairs = matches()
     hearts = sum(p["isFavorite"] for p, _ in pairs)
     log.info("%d phone copies are the same file as a card photo, %d with a heart", len(pairs), hearts)
@@ -122,7 +126,9 @@ def album_photos():
 
 
 def fill_album(dry_run=False):
-    """Keep the album of all X70 photos up to date. Photos somebody takes out or adds, a new name, and deleting the album are respected."""
+    """Keep the album of the main camera's photos up to date. Photos somebody takes out or adds, a new name, and deleting the album are respected."""
+    if not ALBUM:
+        return
     show, hide = album_photos()
     state = json.loads(ALBUM_FILE.read_text()) if ALBUM_FILE.exists() else None
     if state and state["id"] not in {a["id"] for a in api("GET", "/albums")}:
@@ -156,6 +162,8 @@ def fill_album(dry_run=False):
 
 def tell_studio(what="refresh", did="Fuji Studio is importing"):
     """Have the editor import the new photos, or merge the new brackets. Optional, like everything after the copy."""
+    if not STUDIO:
+        return
     try:
         with urllib.request.urlopen(urllib.request.Request(STUDIO + what, method="POST"), timeout=15):
             log.info(did)
@@ -164,16 +172,20 @@ def tell_studio(what="refresh", did="Fuji Studio is importing"):
 
 
 def set_time_zones():
-    """These cameras don't save a time zone, and without one Immich sorts them hours too early. Also adds locations; cron runs it hourly too."""
+    """Run your own script (extras.geotag). Many cameras don't save a time zone, and Immich then sorts their photos at the wrong hour."""
+    if not GEOTAG:
+        return
     try:
         subprocess.run([sys.executable, GEOTAG, "--apply"], check=True, timeout=900, stdout=subprocess.DEVNULL)
         log.info("time zones and locations are up to date")
     except (OSError, subprocess.SubprocessError) as e:
-        log.warning("time zones not set: %s (tried again every hour)", e)
+        log.warning("time zones not set: %s", e)
 
 
 def after_copy():
     """Optional: a problem here never fails the copy."""
+    if not LIBRARY:
+        return log.info("Immich isn't set up in config.toml: photos were only copied")
     import deleted                                        # (it uses this module)
     try:
         deleted.keep_deleted()                            # before the scan, which would add them again
@@ -199,6 +211,8 @@ if __name__ == "__main__":
             set_time_zones()
             # last: a merged photo goes on top of its shots, so Immich must show them first
             tell_studio("brackets", "Fuji Studio is merging new brackets")
+        elif not LIBRARY:
+            sys.exit("Fill in [immich] in config.toml first")
         else:
             clean_up(args.dry_run)
             stack_raws(args.dry_run)

@@ -12,6 +12,9 @@ log = logging.getLogger("offload")
 
 
 def send(title, message, urgent=False):
+    if not TOPIC_FILE.exists():
+        log.info("no notification: %s isn't set up", TOPIC_FILE)
+        return False
     try:
         req = urllib.request.Request("https://ntfy.sh/" + TOPIC_FILE.read_text().strip(), data=message.encode(),
                                      headers={"Title": title, "Priority": "high" if urgent else "default"})
