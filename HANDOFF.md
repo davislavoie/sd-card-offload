@@ -60,3 +60,8 @@ There is nothing to compile, and no Python packages to install.
 1. iPhone notifications (ntfy): the user reports the last one arrived (2026-12-22). Switch `notify.py` to another service only if they fail again.
 2. Real brackets (2026-12-22) weren't merged by themselves: the editor hadn't imported them yet. Fixed in the editor; check with the next one.
 3. The status light (`pico/`) is still untested.
+4. Travel box (planned 31 Dec 2026, nothing built, not decided on): a Raspberry Pi left plugged in at the hotel. Card -> `offload.py` -> the Pi's own storage,
+   then a slow, resumable rsync over Tailscale to an inbox on the NUC (not in `dest`), laid out like a card (`DCIM`), so `offload.py` on the NUC checks, sorts and
+   skips as usual, then `immich.py --scan`. Never upload straight to Immich (makes duplicates, skips Fuji Studio). The Pi's key may only write to the inbox. The Pi
+   deletes nothing in the first version. Same time zone on the Pi as the NUC (videos are dated by file time). Order: test inbox from the NUC, Pi at home, one trip.
+   To check: does Fuji Studio cope with JPGs arriving before their RAWs? A busy day is about 130 shots, 5.6 GB (RAF 34 MB, JPG 9 MB).
